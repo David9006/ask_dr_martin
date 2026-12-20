@@ -98,6 +98,27 @@ npm run dev             # http://127.0.0.1:8787
 5. 回答成功且已登录时，会 `POST /api/answers` 把「问题 + 回答」存进账号；报错、取消、
    只是命中了内置归档的情况都不记录。
 
+### 回答的 Markdown 与数学公式
+
+答案正文在显示前会经过 `public/js/markdown.js`：
+
+- **Markdown**：用 [marked](https://marked.js.org/)（18.4.2，GFM 表格/列表/代码块）解析，
+  再用 [DOMPurify](https://github.com/cure53/DOMPurify)（3.5.2）清洗；`<script>`、事件属性、
+  `javascript:` 链接会被移除，站外链接自动加 `target="_blank" rel="noopener noreferrer"`。
+- **数学公式**：用 [KaTeX](https://katex.org/)（0.19.1）渲染 `$...$`、`$$...$$`、`\(...\)`、
+  `\[...\]`；同时加载 mhchem 扩展，支持 `$\ce{H2O}$`、`$$\ce{2H2 + O2 -> 2H2O}$$`，
+  也支持不写美元符号的 `\ce{...}` / `\pu{...}`（自动按行内公式处理）。
+- 公式在 Markdown 解析前先被抽出，所以 `$a*b*c$`、`$x_1 + x_2$` 里的星号和下划线不会
+  被当成强调；行内代码和代码块里的 `$...$` 保持原样；`$5 and $10` 这类金额不会被误判为公式。
+- 原有的回答样式保留：结尾的 `Dr. Martin` 仍为斜体（`.answer-signature`），正文里的
+  “click here” 仍会自动变成打开 guidelines 弹窗的链接。
+- 首页 “Latest answer” 预览会用 `ADM.markdown.toPlainText()` 去掉 Markdown/公式标记后再截断。
+- 这些库都放在 `public/vendor/`（含 LICENSE），运行时**不依赖 CDN**；KaTeX 字体只保留
+  `.woff2`（现代浏览器均支持）。
+
+system prompt 里也允许模型在需要时使用 Markdown 和 LaTeX/mhchem（标题、列表、表格、公式），
+但仍要求保持 Dr. Martin 的书信口吻，不要通篇排版。
+
 **Q&A 页是公开的**：列表来自 `GET /api/questions`，把**所有已登录用户**被回答过的问题汇总在
 一起（新的在前，每条显示 `用户名 · 日期`，自己那条显示 `You`），未登录也能浏览；
 超过 50 条时出现「Show older questions」按钮翻页。回答正文开头那句 `Hi <名字>,` 只对
@@ -254,7 +275,13 @@ public/                Cloudflare Pages 的构建输出目录
   js/data.js           归档问答、俱乐部 / 新闻 / 服务、跑步指南数据
   js/ai.js             AI 设置读写、OpenAI 兼容请求、错误信息映射
   js/auth.js           账户 / 问答列表 / 设置接口客户端与会话保存
-  js/app.js            标签页路由、账户表单、搜索与回答渲染、公共问答列表、弹窗、toast
+  js/markdown.js       回答的 Markdown + KaTeX（mhchem）渲染与清洗
+  js/app.js            标签页路由、账户表单、搜索与回答视图、公共问答列表、弹窗、toast
+  vendor/              本地第三方库（运行时不走 CDN）
+    marked.umd.js        Markdown 解析（marked 18.4.2）
+    purify.min.js        HTML 清洗（DOMPurify 3.5.2）
+    katex/               KaTeX 0.19.1：katex.min.js / katex.min.css / mhchem.min.js / fonts/*.woff2
+    licenses/            以上库的 LICENSE
 
 functions/            Pages Functions（部署到 /api/*）
   api/[[path]].js     入口，转调 src/api/handler.js

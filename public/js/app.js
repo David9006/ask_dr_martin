@@ -706,49 +706,15 @@
   var activeController = null;
   var currentAnswerText = '';
 
-  function inlineFormat(text) {
-    return escapeHtml(text)
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-      .replace(/click here/g, '<a class="inline-link" href="#guidelines" data-open-guidelines>click here</a>');
-  }
-
   var SIGN_OFF = /^(best|kind|warm|warmest)?\s*(regards|wishes)\s*,?$/i;
 
-  function isSignOff(line) {
-    return SIGN_OFF.test(line);
-  }
-
   function formatAnswer(text) {
-    var blocks = String(text || '').trim().split(/\n{2,}/);
-    return blocks.map(function (block) {
-      var lines = block.split('\n').map(function (line) {
-        return line.trim();
-      }).filter(Boolean);
-      if (!lines.length) return '';
-
-      // A model may put "Best Regards," and "Dr. Martin" in one block or in
-      // separate ones; render both with the signature in italics.
-      var tail = '';
-      if (lines.length >= 2 && lines[lines.length - 1] === ADM.letter.signature && isSignOff(lines[lines.length - 2])) {
-        var name = lines.pop();
-        var signOff = lines.pop();
-        tail = '<p>' + escapeHtml(signOff) + '</p>' +
-          '<p class="answer-signature">' + escapeHtml(name) + '</p>';
-      } else if (lines.length === 1 && lines[0] === ADM.letter.signature) {
-        return '<p class="answer-signature">' + escapeHtml(lines[0]) + '</p>';
-      }
-      if (!lines.length) return tail;
-
-      var isList = lines.every(function (line) {
-        return /^([-*•]|\d+[.)])\s+/.test(line);
-      });
-      if (isList) {
-        return '<ul>' + lines.map(function (line) {
-          return '<li>' + inlineFormat(line.replace(/^([-*•]|\d+[.)])\s+/, '')) + '</li>';
-        }).join('') + '</ul>' + tail;
-      }
-      return '<p>' + inlineFormat(lines.join(' ')) + '</p>' + tail;
+    if (ADM.markdown && typeof ADM.markdown.render === 'function') {
+      return ADM.markdown.render(text);
+    }
+    return String(text || '').split(/\n{2,}/).map(function (block) {
+      var trimmed = block.trim();
+      return trimmed ? '<p>' + escapeHtml(trimmed) + '</p>' : '';
     }).join('');
   }
 
@@ -1041,7 +1007,11 @@
       return block !== ADM.letter.signature;
     });
 
-    var flat = paragraphs.join(' ').replace(/\s+/g, ' ').trim();
+    var joined = paragraphs.join('\n\n');
+    if (ADM.markdown && typeof ADM.markdown.toPlainText === 'function') {
+      joined = ADM.markdown.toPlainText(joined);
+    }
+    var flat = joined.replace(/\s+/g, ' ').trim();
     if (flat.length <= 190) return flat;
     return flat.slice(0, 187).replace(/[,;:.\s]+$/, '') + '…';
   }
