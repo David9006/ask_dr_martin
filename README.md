@@ -1,376 +1,295 @@
 # Ask Dr. Martin
 
-课本第 37 页上方那个 "Ask Dr. Martin" 网页的可运行实现：纯 HTML / CSS / JavaScript 前端
-＋ Cloudflare Pages Functions API ＋ D1 数据库，没有构建步骤，也不需要任何 npm 依赖。
+> 课本第 37 页 “Ask Dr. Martin” 网页的可运行实现：纯 HTML / CSS / JavaScript 前端 + Cloudflare Pages Functions API + D1 数据库。
+>
+> A working recreation of the “Ask Dr. Martin” page from the textbook: a plain HTML / CSS / JavaScript front end with a Cloudflare Pages Functions API and a D1 database.
 
-## 运行
+**文档语言 / Languages:** [中文](#中文) · [English](#english)
 
-### 本地开发（推荐）
+---
+
+## 中文
+
+这份文档分两部分：**用户指南**（怎么使用网站）和**贡献者指南**（怎么修改、运行和部署）。
+
+### 用户指南
+
+#### 网站里有什么
+
+| 区域 | 能做什么 |
+| --- | --- |
+| 顶栏 | 五个标签页 **HOME / CLUBS / NEWS / SERVICES / Q&A**，支持鼠标、键盘 `←` `→` `Home` `End` 以及 `#qa` 这样的 hash 深链接；右侧是账户表单和 ⚙ AI settings |
+| HOME | 医生简介、Answers on file / Clubs / Services 实时统计、Latest answer 卡片、四个入口卡片、最新两条新闻 |
+| CLUBS | 示例跑步俱乐部；点 `Join this club` 需要先登录（演示交互） |
+| NEWS | 诊所时间、社区活动等示例新闻 |
+| SERVICES | 在线问诊、体检、营养与恢复计划、跑步损伤筛查 |
+| Q&A | 默认显示公开问题列表，点某条问题进入回答视图，`← All questions` 返回列表 |
+| 横幅 | 课本原图的横幅 + 可交互的提问框；提交问题会自动切到 Q&A 并显示回答 |
+
+页面中的俱乐部、新闻、服务、跑步指南以及内置归档问答都是示例数据，集中在 `public/js/data.js`，替换这里即可改成自己的内容。
+
+#### 快速开始
+
+线上版部署在 Cloudflare Pages；本地运行只需：
 
 ```bash
-npm start            # node server/dev.mjs
+npm start
 # 打开 http://127.0.0.1:8787
 ```
 
-这个脚本用 Node 自带的 `node:sqlite` 模拟 D1，跑的是**和线上完全同一份** `src/api/` 代码，
-所以本地通过的功能部署后行为一致。需要 Node.js 22.5 或更高版本。
+需要 Node.js 22.5 或更高版本。运行 `npm start` 不需要先 `npm install`：项目没有 npm 依赖，前端第三方库已放在 `public/vendor/`。
 
-环境变量：
+不登录也能浏览全部标签页、阅读内置归档问答；提问前需要在 ⚙ **AI settings** 里配置 OpenAI 兼容的 endpoint、模型和 API key。
+
+#### 提问与回答
+
+1. 在顶部横幅输入问题，点 `find`（或按回车），页面切到 **Q&A**。
+2. **没有配置 API key**：如果问题和内置归档问答匹配，直接显示归档回答；否则提示去 AI settings 配置。
+3. **已配置**：浏览器直接请求 `POST {baseUrl}/chat/completions`（OpenAI 兼容接口），携带 Dr. Martin 的 system prompt 和当前用户名（开场会变成 `Hi <用户名>,`）。等待时显示 “Dr. Martin is reading your question…”，45 秒超时。
+4. 出错时会区分：key 被拒绝（401/403）、endpoint 或模型不存在（404）、限流（429）、网络 / CORS 失败、超时、空回答；并提供「重试」「Open AI settings」「查看归档回答」等操作。
+5. 回答成功且已登录：自动存进账号（`POST /api/answers`）；未登录：只保存在当前浏览器的 `localStorage`（最多 20 条）。报错、取消以及仅命中归档的回答都不会保存。
+
+**回答支持 Markdown 和 KaTeX 数学公式**（显示前会清洗，详见贡献者指南）：
+
+- Markdown：标题、粗体/斜体、列表、表格、引用、行内代码/代码块、链接等。
+- 数学公式：`$...$`、`$$...$$`、`\(...\)`、`\[...\]`；mhchem 扩展支持 `$\ce{H2O}$`、`$$\ce{2H2 + O2 -> 2H2O}$$`，也支持不带 `$` 的 `\ce{...}` / `\pu{...}`。
+- 结尾的 `Dr. Martin` 显示为斜体；正文里的 “click here” 会变成打开 Running guidelines 弹窗的链接。
+
+**回答风格**：Dr. Martin 的 system prompt 模仿课本里的回信——温暖、笃定、内容宽泛（“有用又没用”），反复出现 blood flow 的说法，爱用排比句和貌似精确的泛泛数字，固定以 “click here. I hope this will help!” 和 `Best Regards,` / `Dr. Martin` 结尾。prompt 里还留了一条安全阀：描述胸痛、晕厥、大出血、自伤念头等急症时，会补一句让对方当天就医。
+
+#### 账户
+
+- 点 `Sign Up`：按 **Email → Username → Password → Repeat Password** 填写，再点一次 `Sign Up` 完成注册。用户名 3–20 位字母、数字、`.`、`_`、`-`，全站唯一（不区分大小写），会显示在 Q&A 的作者名和 Dr. Martin 的问候语里。
+- 点 `Login`：只用 **Email + Password**（密码至少 8 位）；用户名不能用来登录。
+- 登录后顶栏显示 `Hi, 用户名` 和 `Log out`；会话保存在浏览器 `localStorage`，30 天过期。
+- 注册目前**不需要**邮箱验证码，也还没有找回密码流程。
+- 同一账号保存的回答会一直在 Q&A 里；换浏览器登录同一账号也能看到，自己的条目显示为 `You · 日期`。
+
+> **Q&A 是公开的**：`GET /api/questions` 汇总所有已登录用户被回答过的问题，任何访客（包括未登录）都能看到问题、回答和提问者的**用户名**。回答开头的 `Hi <名字>,` 只对提问者自己显示，别人看到的是去掉称呼后的正文。未登录用户的本机历史不会进入公共列表。如果不希望这些内容公开，可在 `src/api/handler.js` 中给 `/questions` 加鉴权或移除该路由。
+
+#### AI 设置
+
+点顶栏右侧的 ⚙ 打开 **AI settings**：
+
+| 字段 | 说明 |
+| --- | --- |
+| Endpoint base URL | 默认 `https://api.openai.com/v1`；任何 OpenAI 兼容服务均可，必须 http(s) 开头 |
+| Model | 默认 `gpt-4o-mini` |
+| API key | 服务商提供的密钥 |
+
+- **已登录**：设置通过 `GET/POST /api/settings` 存在账号里，按账户隔离，换设备登录也会带过来；保存到账号后会清除本机副本。服务器会先用 `SETTINGS_KEY` 做 AES-256-GCM 加密再写进 D1。
+- **未登录**：只写入本机 `localStorage("adm.ai.settings")`。首次登录或注册时，如果账号里还没有设置，会把本机这份上传到账号并删除本机副本；如果账号已有设置则以账号为准。
+- 浏览器会**直接从页面请求你填写的 endpoint**，因此该服务必须允许来自本站的 **CORS** 请求；否则页面会提示网络错误。
+- 服务器会把 key 解密后只返回给已登录的本人（浏览器需要它直连服务商），传输走 HTTPS。没有配置 `SETTINGS_KEY` 时，密钥会以明文存进 D1；公开部署时请按贡献者指南配置好它。
+
+#### 用户常见问题
+
+| 现象 | 处理 |
+| --- | --- |
+| 提示 “AI answers need a key” | 点 ⚙ 填入 endpoint、模型和 API key 并保存 |
+| 提示网络错误 / CORS | 确认 endpoint 地址正确、服务商允许跨域，或换一个支持浏览器 CORS 的服务 |
+| 提示 endpoint or model not found | 检查 Base URL（通常以 `/v1` 结尾）和模型名 |
+| 看不到刚问过的回答 | 登录后才会保存到账号；未登录只存在当前浏览器，且最多 20 条 |
+| 想看别的用户问了什么 | 打开 Q&A 标签页；超过 50 条时点 `Show older questions` |
+
+### 贡献者指南
+
+#### 技术栈与架构
+
+- **前端**：原生 HTML + CSS + JavaScript，无打包器、无构建步骤、无运行时 npm 依赖。
+- **后端**：一套共享业务逻辑 `src/api/`，由两个很薄的适配层复用：
+  - `functions/api/[[path]].js` → Cloudflare Pages Functions（线上 `/api/*`）；
+  - `server/dev.mjs` + `server/d1-node.mjs` → 本地 Node 开发服务器（`node:sqlite` 模拟 D1）。
+- **数据库**：Cloudflare D1（SQLite 兼容），schema 在 `schema.sql`。
+- **第三方前端库**：`public/vendor/` 本地托管（marked、DOMPurify、KaTeX + mhchem），不走 CDN。
+
+```
+浏览器 (public/)
+   │  fetch /api/*
+   ▼
+functions/api/[[path]].js ──► src/api/handler.js ──► D1 (binding: DB)
+                                   ▲
+          server/dev.mjs ──────────┘  （本地：node:sqlite，经 server/d1-node.mjs 适配）
+```
+
+#### 目录结构
+
+```
+public/                        Cloudflare Pages 的构建输出目录
+  index.html                   页面结构：顶栏、横幅、五个标签页、弹窗
+  styles.css                   全部样式（响应式、Markdown/KaTeX 样式等）
+  assets/hero-banner.jpg       横幅图（课本页面裁切修复，已获授权）
+  js/config.js                 可选：window.ADM_API_BASE 指向另一个 API 域名
+  js/data.js                   静态数据：归档问答、俱乐部、新闻、服务、指南
+  js/ai.js                     AI 设置读写/迁移、system prompt、OpenAI 兼容请求与错误映射
+  js/auth.js                   账户/问答/设置接口客户端、会话持久化
+  js/markdown.js               Markdown + KaTeX(mhchem) 渲染、DOMPurify 清洗
+  js/app.js                    标签页路由、账户表单、Q&A 视图、Home 渲染、弹窗、toast
+  vendor/                      本地第三方库（含 licenses/）
+    marked.umd.js              marked 18.4.2（Markdown）
+    purify.min.js              DOMPurify 3.5.2（HTML 清洗）
+    katex/                     KaTeX 0.19.1：katex.min.js/.css、mhchem.min.js、fonts/*.woff2
+
+functions/api/[[path]].js      Pages Function 入口，把请求交给 handleApi
+src/api/                       可在 Workers 与 Node 间共享的 ES 模块
+  handler.js                   路由、校验、D1 查询、限流、设置加解密
+  http.js                      JSON/错误/CORS、请求体读取、邮箱与 Bearer 解析
+  crypto.js                    PBKDF2 密码哈希、AES-GCM、随机令牌、SHA-256
+server/                        本地开发用（不部署）
+  dev.mjs                      静态文件服务 + 调同一个 handler
+  d1-node.mjs                  node:sqlite → D1 prepare/bind 适配
+schema.sql                     users / sessions / answers / user_settings
+wrangler.toml                  Pages 项目配置与 D1 绑定
+package.json                   npm scripts（无 dependencies）
+README.md                      本文件
+```
+
+#### 本地开发
+
+##### 方式 A：Node 开发服务器（推荐，最轻量）
+
+```bash
+npm start        # node server/dev.mjs，默认 http://127.0.0.1:8787
+```
+
+- 使用 Node 内置 `node:sqlite`（要求 Node ≥ 22.5），启动时会自动对本地库执行 `schema.sql`。
+- 跑的 `src/api/` 代码与线上**完全相同**。
+- 会读取项目根目录的 `.dev.vars`（shell 中已导出的同名变量优先）；`.dev.vars` 已被 `.gitignore` 忽略。
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `SETTINGS_KEY` | 空 | 加密 D1 中 AI key 的主密钥；为空则以明文存储 |
+| `SETTINGS_KEY` | 空 | 加密 `user_settings.api_key` 的主密钥；为空则明文存储并在启动时提示 |
 | `PORT` | `8787` | 监听端口 |
 | `HOST` | `127.0.0.1` | 监听地址 |
 | `ADM_DB` | `server/data/ask-dr-martin.db` | 本地 SQLite 文件路径 |
 
-### 本地开发（真实 Workers 运行时）
+删除 `server/data/`（或 `ADM_DB` 指向的文件）即可重置本地账户与问答。
 
-想看 Cloudflare 真正执行的效果，用 Wrangler：
+##### 方式 B：Wrangler / 真实 Workers 运行时
 
 ```bash
-npm run db:init:local   # 首次，等价于 wrangler d1 execute ... --local --file=./schema.sql
-npm run dev             # http://127.0.0.1:8787
+npm run db:init:local   # 首次：wrangler d1 execute ask-dr-martin-db --local --file=./schema.sql
+npm run dev             # wrangler pages dev，终端会打印实际地址（默认 8788）
 ```
 
-也可以直接双击 `public/index.html`（`file://`）：页面会把账户请求发到
-`http://127.0.0.1:8787`（接口允许跨域），前提是本地服务已启动。
+`.dev.vars` 用于给 Wrangler 提供 `SETTINGS_KEY`。本地 D1 状态在 `.wrangler/`（已忽略）。首次装 Wrangler 需要网络。
 
-## 已实现的功能
+##### 直接打开 `public/index.html`
 
-### 顶栏
+双击用 `file://` 打开也能用页面；`auth.js` 会把 API 请求指向 `http://127.0.0.1:8787`（需要本地服务已启动，接口允许 CORS）。也可以在 `public/js/config.js` 设置 `window.ADM_API_BASE`（或 `localStorage["adm.api.base"]`）指向其他域名。
 
-- **HOME / CLUBS / NEWS / SERVICES / Q&A** 五个标签页可以真正切换页面内容，支持
-  `#home`、`#clubs`、`#qa` 之类的 hash 深链接、鼠标点击以及键盘
-  `←` `→` `Home` `End` 操作。
-- **账户表单**（Email + Password + `Login` / `Sign Up`）：
-  - 未登录时显示表单；点 `Sign Up` 后表单变成四行：**Email → Username →
-    Password → Repeat Password**（`Login` 按钮此时隐藏，底部有「Already have an account?」）。
-  - 注册流程：填邮箱、用户名、两遍密码 → 点 `Sign Up` 完成（不需要邮箱验证码）。
-  - 用户名由自己填：3–20 位字母、数字、`.`、`_`、`-`，全站唯一（不区分大小写），
-    会显示在 Q&A 的作者名和 Dr. Martin 的问候语里。
-  - 登录仍然只用**邮箱 + 密码**（密码至少 8 位），用户名不能用来登录。
-  - 已登录时隐藏表单，改为显示 `Hi, 用户名` 和 `Log out`。
-  - 有行内错误提示：重复邮箱、用户名被占用、两次密码不一致等。
-- 右侧的 ⚙ 按钮打开 **AI settings** 面板。
+#### API 参考
 
-### 横幅（hero）
+所有接口都在 `/api` 下，成功返回 JSON；错误统一为：
 
-- 横幅直接使用课本页面里的原图（医生照片、蓝色医疗背景、跑步剪影），裁切后放在
-  `assets/hero-banner.jpg`；原图中印死的标题和搜索框已修掉，改用可交互的 HTML
-  标题与搜索框覆盖在同一位置。
-- 绿色的 "Ask Dr. Martin" 标题、带放大镜的提问框和绿色 `find` 按钮仍为 HTML 控件。
-- 在横幅里提问会自动切到 **Q&A** 标签页并生成回答。
+```json
+{ "error": { "code": "invalid_credentials", "message": "Wrong email or password." } }
+```
 
-### 内容卡片
+需要登录的接口带 `Authorization: Bearer <token>`。请求体上限 64 KB；JSON 解析失败返回 400 `invalid_json`，过大返回 413 `payload_too_large`。
 
-- **HOME**：桌面式首页，不再放课本那封信。包含
-  1. **医生简介**：Dr. Martin 是谁、这栏做什么，配 `Ask a question`（滚动到顶部并聚焦提问框）
-     和 `Browse the answers`（切到 Q&A）两个按钮；
-  2. **数据条**：Answers on file / Clubs / Services 三个数字实时统计；
-  3. **Latest answer**：登录用户显示自己最近一条回答，未登录显示本机最近记录，都没有则回退到
-     内置归档；点 `Read the answer` 直接打开该答案的详情；
-  4. **Where to go next**：Q&A / Clubs / Services / News 四个入口卡片，点哪张切到哪个标签页；
-  5. **From the practice**：最新两条新闻 + `All news` 链接。
-- **CLUBS**：三个示例俱乐部，未登录时点加入会提示先登录，登录后按账户注册。
-- **NEWS**：诊所时间、社区跑、补水活动等示例新闻。
-- **SERVICES**：在线问诊、体检、营养与恢复计划、跑步损伤筛查。
-- **Q&A**：默认只显示问题列表；点进某条问题才切换到答案视图，左上角的
-  “← All questions” 可以返回列表。提问统一使用页面顶部横幅里的输入框，不再重复放置。
-  内置了课本中的提问（“I'm a bit fed up with getting sick all the time…”），它的回答与课本原图一致
-  （包含 “Hi Jeremy,” 抬头和署名）——那封信现在只作为这条归档答案存在，不再占用 Home 版面。
-  登录用户问过并且**拿到了回答**的问题会自动保存到账号里，出现在列表最上面（`You · 日期`），
-  换浏览器登录同一账号也能看到；未登录时这些记录只留在本机 `localStorage`。
-
-### 提问与 AI 回答
-
-`find` 的行为：
-
-1. 切到 **Q&A** 标签页，显示问题。
-2. **没配置 API key** 时：如果问题能在内置问答库里匹配到，就直接显示归档回答；
-   否则提示去 AI settings 填写 key。
-3. **已配置** 时：调用 OpenAI 兼容的 `POST {baseUrl}/chat/completions`，带
-   `Authorization: Bearer <key>` 和 Dr. Martin 人设的 system prompt，显示
-   "Dr. Martin is reading your question…" 动画，拿到结果后显示回答并存入历史
-   （最多 20 条）。
-4. 出错时按情况提示：key 被拒绝（401/403）、endpoint 或模型不存在（404）、限流（429）、
-   网络 / CORS 失败、45 秒超时，并给出「重试」「Open AI settings」「查看归档回答」等按钮。
-5. 回答成功且已登录时，会 `POST /api/answers` 把「问题 + 回答」存进账号；报错、取消、
-   只是命中了内置归档的情况都不记录。
-
-### 回答的 Markdown 与数学公式
-
-答案正文在显示前会经过 `public/js/markdown.js`：
-
-- **Markdown**：用 [marked](https://marked.js.org/)（18.4.2，GFM 表格/列表/代码块）解析，
-  再用 [DOMPurify](https://github.com/cure53/DOMPurify)（3.5.2）清洗；`<script>`、事件属性、
-  `javascript:` 链接会被移除，站外链接自动加 `target="_blank" rel="noopener noreferrer"`。
-- **数学公式**：用 [KaTeX](https://katex.org/)（0.19.1）渲染 `$...$`、`$$...$$`、`\(...\)`、
-  `\[...\]`；同时加载 mhchem 扩展，支持 `$\ce{H2O}$`、`$$\ce{2H2 + O2 -> 2H2O}$$`，
-  也支持不写美元符号的 `\ce{...}` / `\pu{...}`（自动按行内公式处理）。
-- 公式在 Markdown 解析前先被抽出，所以 `$a*b*c$`、`$x_1 + x_2$` 里的星号和下划线不会
-  被当成强调；行内代码和代码块里的 `$...$` 保持原样；`$5 and $10` 这类金额不会被误判为公式。
-- 原有的回答样式保留：结尾的 `Dr. Martin` 仍为斜体（`.answer-signature`），正文里的
-  “click here” 仍会自动变成打开 guidelines 弹窗的链接。
-- 首页 “Latest answer” 预览会用 `ADM.markdown.toPlainText()` 去掉 Markdown/公式标记后再截断。
-- 这些库都放在 `public/vendor/`（含 LICENSE），运行时**不依赖 CDN**；KaTeX 字体只保留
-  `.woff2`（现代浏览器均支持）。
-
-system prompt 里也允许模型在需要时使用 Markdown 和 LaTeX/mhchem（标题、列表、表格、公式），
-但仍要求保持 Dr. Martin 的书信口吻，不要通篇排版。
-
-**Q&A 页是公开的**：列表来自 `GET /api/questions`，把**所有已登录用户**被回答过的问题汇总在
-一起（新的在前，每条显示 `用户名 · 日期`，自己那条显示 `You`），未登录也能浏览；
-超过 50 条时出现「Show older questions」按钮翻页。回答正文开头那句 `Hi <名字>,` 只对
-提问者自己显示，别人看到的是去掉称呼后的正文。未登录用户的回答只存在浏览器
-`localStorage` 里，不会出现在这个公共列表里。
-
-### 回答风格：模仿课本里的 Dr. Martin
-
-`public/js/ai.js` 里的 system prompt 是按课本那封回信反推出来的，刻意保留了他的口吻：
-
-| 特征 | 课本原文 | prompt 里的做法 |
+| 方法 & 路径 | 登录 | 请求 / 说明 |
 | --- | --- | --- |
-| **有用又没用**：语气笃定、内容宽泛 | “There is also no better way to know yourself…” | 要求「更权威而不是更具体」，只安慰、不诊断，不给剂量、文献、统计 |
-| **blood flowing** 反复出现 | 全信出现 3 次（flow of blood and oxygen to your brain / more blood to flow around your body / gets your blood flowing faster） | 明确要求至少用两次，并给出这三句作为措辞范本 |
-| 复述读者的话再作答 | “You are also somebody who worries about getting sick.” | 要求 “You are also somebody who …” / “If you are new to …” 这类回声句 |
-| 排比短句堆好处 | “It will help you… It will give you… It also strengthens…” | 要求 4–5 个 `It will / It makes / It also` 并列句连排 |
-| 貌似精确的数字 | “a thirty-minute run”、“ten minutes, then walk for five minutes” | 要求放一个「奇怪但通用」的数字 |
-| 固定结尾 | “click here. I hope this will help!” + `Best Regards,` / `Dr. Martin` | 要求同结构收尾，`Dr. Martin` 渲染为斜体 |
-| 不反问、不设界限 | 全信没有一句反问 | 明确禁止反问读者 |
+| `POST /api/auth/register` | 否 | `{email, username, password}` → 201 `{token, expiresAt, user}`。邮箱需合法、用户名匹配 `/^[a-zA-Z0-9._-]{3,20}$/`、密码 8–200 字符；重复返回 409 `email_taken` / `username_taken` |
+| `POST /api/auth/login` | 否 | `{email, password}`（不接受用户名）→ 200，响应同上。同一 IP + 邮箱 15 分钟内失败 8 次后返回 429 `too_many_attempts`（按 isolate 计数，尽力而为） |
+| `POST /api/auth/logout` | 可选 | 删除当前会话，返回 `{ok:true}` |
+| `GET /api/auth/me` | 是 | `{user}`；令牌无效或过期返回 401 `invalid_session` |
+| `GET /api/questions` | 否（公开） | 所有用户被回答过的问题。`?limit=`（1–100，默认 50）`&offset=`（默认 0）。返回 `{questions:[{id,question,answer,author,mine,createdAt}], total, limit, offset}`；带令牌时 `mine` 标出本人条目，别人的回答会去掉开头的 `Hi <名字>,` 问候语 |
+| `GET /api/answers` | 是 | 当前用户自己的问答：`{answers:[{id,question,answer,createdAt}]}`（Q&A 页面现在用 `/api/questions`） |
+| `POST /api/answers` | 是 | `{question, answer}`（问题 3–500 字符、回答 1–8000 字符）；同一用户重复问题（忽略大小写）会更新而不是重复插入，返回 200/201 `{answer, updated}` |
+| `GET /api/settings` | 是 | `{settings: {baseUrl, model, apiKey} 或 null, encrypted: boolean}`；`apiKey` 为解密后的值（仅返回给本人） |
+| `POST /api/settings` | 是 | `{baseUrl, model, apiKey}`：baseUrl 为 http(s) 且 ≤300 字符、model ≤120、apiKey ≤400；按 `user_id` upsert 后返回 `{settings, encrypted}` |
+| `GET /api/health` | 否 | `{ok:true}` |
 
-另外：登录用户提问时，会把昵称作为 `readerName` 传进去，让开场变成 `Hi <昵称>,`；
-未登录则用 `Hi there,`。prompt 里还留了一条安全阀——描述胸痛、晕厥、大出血、
-自伤念头等急症时，仍用同一口吻但必须补一句「今天就去见医生」。
+数据库缺表时任意接口返回 503 `schema_missing`，message 里会写明要执行的 `wrangler d1 execute` 命令；D1 未绑定返回 500 `db_unbound`。
 
-## 配置 AI
+#### 数据模型
 
-点击顶栏 ⚙ → **AI settings**：
+`schema.sql` 里全部是 `CREATE TABLE IF NOT EXISTS`，重复执行安全：
 
-| 字段 | 说明 |
-| --- | --- |
-| Endpoint base URL | 默认 `https://api.openai.com/v1`，也可填任何 OpenAI 兼容服务 |
-| Model | 默认 `gpt-4o-mini`，填服务商支持的模型名 |
-| API key | 已登录时存进你的账号（D1 的 `user_settings`），未登录时存在本机 `localStorage` |
+| 表 | 关键列 | 说明 |
+| --- | --- | --- |
+| `users` | `id`, `email` (UNIQUE NOCASE), `username` (UNIQUE NOCASE), `password_hash`, `created_at` | 账户；密码哈希格式 `pbkdf2$sha256$100000$<salt>$<hash>` |
+| `sessions` | `token_hash` (PK), `user_id`, `created_at`, `expires_at` | 会话；只存令牌的 SHA-256 摘要，30 天过期 |
+| `answers` | `id` (PK), `user_id`, `question`, `answer`, `created_at` | 用户问答；唯一索引 `(user_id, lower(question))` 保证同问题更新；索引 `(user_id, created_at DESC)` |
+| `user_settings` | `user_id` (PK), `base_url`, `model`, `api_key`, `updated_at` | 每用户一行 AI 设置；`api_key` 为密文（见下） |
 
-**保存位置随登录状态切换：**
+`schema.sql` 改动后要重新应用：本地 `npm run db:init:local`，线上 `npm run db:init`。
 
-- **已登录** → `GET/POST /api/settings` 读写服务器，换浏览器登录同一账号会自动带过来；
-  本机的 `localStorage` 副本会被删除，避免共用电脑时把 key 留给下一个人。
-- **未登录** → 只写 `localStorage("adm.ai.settings")`，行为与以前一致。
-- **迁移**：如果先在未登录状态填了 key，然后注册/登录，且账号里还没有设置，这份 key 会被
-  上传到账号并从本机删除；账号里已有设置则以账号为准。
-
-注意：
-
-- 浏览器直连要求该接口允许来自本页面的 **CORS** 请求；不允许时页面会提示网络错误。
-- 服务器按账户保存 key，是为了让已登录用户在不同设备上免重复填写。**入库前会用
-  `SETTINGS_KEY` 做 AES-GCM 加密**：D1 里只会出现 `enc.v1.<iv>.<密文>`，看不到明文
-  （配置方法见下）。
-- 不要从公开仓库泄漏别人的 key；本项目的代码里没有任何硬编码密钥。
-- 不填 key 时页面其它功能（标签页、订阅表单、归档回答）完全可用。
-
-### 配置加密密钥 `SETTINGS_KEY`
-
-`SETTINGS_KEY` 是一个任意长随机字符串（建议 32 字节以上），只用来加密 D1 里的 AI key：
-服务器用它的 SHA-256 作为 AES-256-GCM 密钥，每次写入生成新的 12 字节 IV。
-
-```bash
-# 线上（Cloudflare Pages）
-openssl rand -base64 32          # 生成一个随机值
-npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
-
-# 本地（Node 开发服务器）
-SETTINGS_KEY=dev-secret npm start
-
-# 本地（wrangler pages dev，写在 .dev.vars，已在 .gitignore 中）
-echo 'SETTINGS_KEY=dev-secret' > .dev.vars
-```
-
-行为说明：
+**设置加密**（`src/api/crypto.js`）：`SETTINGS_KEY` 经 SHA-256 得到 AES-256-GCM 密钥；每次写入使用随机 12 字节 IV，格式为 `enc.v1.<iv-b64url>.<ciphertext-b64url>`。
 
 | 情况 | 结果 |
 | --- | --- |
-| 有 `SETTINGS_KEY` | 新写入的 key 一律加密；接口返回 `encrypted: true` |
-| 没有 `SETTINGS_KEY` | 退化为明文存储，接口返回 `encrypted: false`，开发服务器启动时会打印警告 |
-| 历史明文数据 | 仍能正常读回，用户下次保存设置时会自动改写成密文 |
-| 更换/丢失密钥 | 旧密文无法解密，接口对该用户返回空 key（endpoint 与 model 保留），需要重新填写 key |
+| 有 `SETTINGS_KEY` | 新写入加密；响应 `encrypted: true` |
+| 没有 `SETTINGS_KEY` | 退回明文，响应 `encrypted: false`，本地启动时会警告 |
+| 历史明文值（无 `enc.v1.` 前缀） | 仍可读取；下次保存时改写为密文 |
+| 更换或丢失 `SETTINGS_KEY` | 旧密文解不开，对该用户返回空 `apiKey`（保留 `baseUrl`、`model`），需重新填写 key |
 
-### 关于邮箱验证
+密码使用 PBKDF2-SHA256 100,000 次迭代（WebCrypto）。**不要提高迭代次数**：Cloudflare Workers 的 WebCrypto 拒绝超过 100000（`Pbkdf2 failed: iteration counts above 100000 are not supported`）。迭代次数存在每个哈希串内部，旧密码仍可校验。会话令牌是 32 字节随机数，数据库只存其 SHA-256。
 
-注册目前**不需要**邮箱验证码（这一版回滚掉了，`/api/auth/code` 与 `email_codes` 表都已移除）。
-如果以后要重新加回去，需要：一个能在 Workers 里发信的第三方服务（Resend / Brevo 等）、
-对应 API key 的 secret，以及一张存放验证码的表。
+#### 前端结构与回答渲染
 
-## 账户服务
-
-业务逻辑集中在 `src/api/`，由两个很薄的适配层复用：`functions/` 给 Cloudflare Pages，
-`server/` 给本地 Node。
-本地 `npm start` 用同一份代码跑在 Node 上。
-
-| 文件 | 作用 |
-| --- | --- |
-| `functions/api/[[path]].js` | Pages Function 入口，所有 `/api/*` 请求都走这里 |
-| `src/api/handler.js` | 路由、校验、D1 查询、登录限流 |
-| `src/api/http.js` | JSON/错误响应、CORS、请求体解析 |
-| `src/api/crypto.js` | PBKDF2 密码哈希、会话令牌与 SHA-256 摘要 |
-| `schema.sql` | 建表语句，本地与 D1 共用 |
-| `server/dev.mjs` | 本地开发服务器（静态文件 + 调同一个 handler） |
-| `server/d1-node.mjs` | 把 `node:sqlite` 包装成 D1 的 `prepare().bind()` 接口 |
-
-接口：
-
-| 方法 & 路径 | 说明 |
-| --- | --- |
-| `POST /api/auth/register` | `{email, username, password}` → 创建账户并返回令牌（用户名唯一） |
-| `POST /api/auth/login` | `{email, password}`，只接受邮箱 |
-| `POST /api/auth/logout` | 注销当前令牌 |
-| `GET /api/auth/me` | 校验令牌并返回当前用户 |
-| `GET /api/questions` | **公开**：所有用户被回答过的问题，`?limit=`（默认 50，最大 100）`&offset=`；带令牌时每条会多一个 `mine` 标记 |
-| `GET /api/answers` | 当前用户保存的问答（Q&A 页面已改用 `/api/questions`） |
-| `POST /api/answers` | `{question, answer}`，同一个问题会更新而不是重复插入 |
-| `GET /api/settings` | 当前用户的 AI 设置（key 解密后返回），没有则 `{"settings":null}`；另有 `encrypted` 标记 |
-| `POST /api/settings` | `{baseUrl, model, apiKey}`，按用户 upsert，key 加密后入库 |
-| `GET /api/health` | 健康检查 |
-
-改了 `schema.sql` 之后要重新应用一次（本地 `npm run db:init:local`，线上 `npm run db:init`），
-否则接口会直接返回 `{"error":{"code":"schema_missing"}}` 并在 message 里写明要跑哪条命令。
-
-安全措施：
-
-- 密码用 **PBKDF2-SHA256（10 万次迭代，WebCrypto）** 加盐哈希。这里不用 scrypt 是因为
-  Workers 有 CPU 时间预算，PBKDF2 由原生实现、开销更可控；迭代次数上限定为 10 万，
-  因为 Cloudflare 的 WebCrypto 明确拒绝超过 100000 的 PBKDF2 迭代
-  （`Pbkdf2 failed: iteration counts above 100000 are not supported`）。
-  迭代次数记录在每个哈希串内部，日后提高上限时旧密码仍可校验。
-- 会话令牌 32 字节随机数，数据库只存 SHA-256 摘要，有效期 30 天，退出即删除。
-- 登录失败同一 IP + 账号 15 分钟内最多 8 次，超过返回 429（按 isolate 计数，属于尽力而为）。
-
-  数据库里只存加盐哈希，验过即删。
-- 请求体上限 64 KB；本地静态服务做了目录穿越防护。
-- `GET /api/answers` / `POST /api/answers` 按用户隔离；但 **`GET /api/questions` 是公开的**，
-  里面是所有人被回答过的问题（含提问者的用户名，用户名由邮箱前缀生成）。如果你不打算公开，
-  把这条路由删掉或加鉴权即可。
-
-**注意**：会话令牌仍存在浏览器 `localStorage`；AI key 登录后存放在 D1 的 `user_settings`
-表里，并用 `SETTINGS_KEY` 做 AES-GCM 加密（未配置该变量时退化为明文）。公开上线前建议再加邮箱验证、密码重置和更严格的风控。
-
-## 本地存储
+- 脚本加载顺序：`vendor/marked.umd.js` → `vendor/purify.min.js` → `vendor/katex/katex.min.js` → `vendor/katex/mhchem.min.js` → `js/config.js` → `js/data.js` → `js/ai.js` → `js/auth.js` → `js/markdown.js` → `js/app.js`。
+- 前端模块均为 IIFE，公开内容挂在 `window.ADM` 上；`app.js` 负责路由与视图，`auth.js` 是接口客户端，`ai.js` 负责设置作用域和模型请求，`markdown.js` 负责答案渲染。
+- 本地存储键：
 
 | key | 内容 |
 | --- | --- |
-| `adm.session` | 登录令牌与当前用户信息 |
-| `adm.ai.settings` | **仅未登录时**的 AI 接口地址、模型、API key |
-| `adm.qa.history` | 未登录时的提问与回答（最多 20 条） |
-| `adm.api.base` | （可选）`file://` 下覆盖账户服务地址 |
+| `adm.session` | 登录令牌与用户信息（30 天） |
+| `adm.ai.settings` | **仅未登录时**的 AI 设置；登录后上传到账号并清除 |
+| `adm.qa.history` | 未登录时的本机问答（最多 20 条） |
+| `adm.api.base` | （可选）覆盖 API 地址；`window.ADM_API_BASE` 优先级更高 |
 
-## 文件结构
+**答案渲染管线**（`public/js/markdown.js`）：
 
-```
-public/                Cloudflare Pages 的构建输出目录
-  index.html           页面结构与所有标签页内容
-  styles.css           配色、顶栏斜角标签、横幅、账户表单、卡片、弹窗、toast、响应式
-  assets/hero-banner.jpg  横幅原图（已获授权），裁切并修复过
-  js/config.js         可选：指向另一个域名的账户服务（默认同源）
-  js/data.js           归档问答、俱乐部 / 新闻 / 服务、跑步指南数据
-  js/ai.js             AI 设置读写、OpenAI 兼容请求、错误信息映射
-  js/auth.js           账户 / 问答列表 / 设置接口客户端与会话保存
-  js/markdown.js       回答的 Markdown + KaTeX（mhchem）渲染与清洗
-  js/app.js            标签页路由、账户表单、搜索与回答视图、公共问答列表、弹窗、toast
-  vendor/              本地第三方库（运行时不走 CDN）
-    marked.umd.js        Markdown 解析（marked 18.4.2）
-    purify.min.js        HTML 清洗（DOMPurify 3.5.2）
-    katex/               KaTeX 0.19.1：katex.min.js / katex.min.css / mhchem.min.js / fonts/*.woff2
-    licenses/            以上库的 LICENSE
+1. 先把结尾 `Best Regards,\nDr. Martin` 之类的署名拆成独立段落；
+2. `extractMath` 在 Markdown 解析前把数学段抽成占位符：支持 `$...$`、`$$...$$`、`\(...\)`、`\[...\]` 以及不带 `$` 的 `\ce{...}`/`\pu{...}`；代码跨度/代码块里的 `$` 不处理；`$5 and $10` 这类金额按普通文本；公式内的 `*`、`_`、反斜杠不会干扰 Markdown；
+3. marked GFM 解析 → DOMPurify 清洗（`USE_PROFILES: html`；禁止 `style`/`id` 属性以及 `script`/`form`/`img`/`video`/`iframe` 等标签；外链自动加 `target="_blank" rel="noopener noreferrer"`）；
+4. 占位符用 `katex.renderToString` 还原（`throwOnError: false`，`trust: false`，错误公式显示为错误文本而不是让页面崩溃）；
+5. DOM 后处理：把最后一个 `Dr. Martin` 段落标为 `.answer-signature`，把正文中的 “click here” 和 `#guidelines` 链接接到 guidelines 弹窗；
+6. 首页 “Latest answer” 预览用 `ADM.markdown.toPlainText()` 去掉格式后截断。
 
-functions/            Pages Functions（部署到 /api/*）
-  api/[[path]].js     入口，转调 src/api/handler.js
+**修改 prompt / 风格**：在 `public/js/ai.js` 顶部的 `SYSTEM_PROMPT`。`systemPromptFor(readerName)` 会在登录时追加 `Hi <用户名>,` 指示；请求参数为 `temperature: 0.7`，前端 45 秒超时。修改 prompt 时请保留急症安全阀，并确认回答仍能被 Markdown 渲染。
 
-src/api/              共享业务逻辑（Pages 与本地 Node 都复用）
-  handler.js          账户、问答（含公开列表）与设置
-  http.js             JSON / CORS / 校验工具
-  crypto.js           PBKDF2 哈希与会话令牌
+**新增或升级第三方库**：本项目没有 npm 依赖。把可直接在浏览器加载的构建产物放进 `public/vendor/`，附上 LICENSE 到 `public/vendor/licenses/`，并在 `index.html` 按依赖顺序引入；不要改用运行时 CDN。KaTeX 字体目前只带了 `.woff2`。
 
-server/               本地开发用（不会部署）
-  dev.mjs             静态文件 + 调用同一个 handler
-  d1-node.mjs         node:sqlite → D1 接口的适配层
+#### 代码约定与修改流程
 
-schema.sql            建表语句（本地与 D1 通用）
-wrangler.toml         Pages 项目配置与 D1 绑定
-package.json          npm start / dev / deploy / db:init 脚本
-```
+- 前端保持无构建：ES5 风格的 IIFE + `var`，页面通过 `window.ADM` 共享；API / 服务端使用原生 ES 模块（`package.json` 是 `"type": "module"`）。
+- 改 `schema.sql`：同步更新本地库（`npm run db:init:local`）和远端库（`npm run db:init`），否则接口会报 503 `schema_missing`。
+- 新接口：在 `src/api/handler.js` 的 `switch (route)` 中添加路由和 handler，校验输入并返回 `json` / `fail`，同时更新本 README 的 API 表。
+- 新页面功能：优先改 `public/js/data.js`（纯数据）和 `app.js`（视图）；样式集中在 `styles.css`。
+- 不提交密钥：`.dev.vars`、`.env*`、`server/data/`、`*.db`、`*.log`、`.wrangler/` 均在 `.gitignore` 中；代码里不要硬编码 key。
+- **目前没有自动化测试套件**。提交前至少手工验证：注册/登录/登出、设置保存（登录后加密 / 未登录本机）、提问（有 key / 无 key / 取消 / 超时）、公开列表翻页、Markdown 表格/代码/`$...$`/`\ce{}`、恶意 HTML 被清洗、移动端无横向溢出。
 
-## 发布到 GitHub
+#### 部署到 Cloudflare Pages
 
-可以安全提交的内容：`public/`（页面与前端代码）、`functions/`、`src/`、`server/`、`schema.sql`、`wrangler.toml`、`package.json`、`README.md`。代码里没有任何硬编码密钥。
+项目按 **Pages 全栈**（静态资源 + Functions + D1）组织，`wrangler.toml` 中 `pages_build_output_dir = "public"`。
 
-**不要提交**（`.gitignore` 已覆盖）：
-
-| 路径 | 原因 |
-| --- | --- |
-| `server/data/`、`*.db`、`*.db-shm`、`*.db-wal` | 本地 SQLite 数据库，含注册邮箱与密码哈希（虽然是哈希，也不该公开） |
-| `.env`、`.env.*`、`.dev.vars` | 本地密钥/环境变量 |
-| `*.pem`、`*.key` | 私钥文件 |
-| `node_modules/`、`.wrangler/`、`.dev.vars`、`*.log`、`.DS_Store` | 依赖、Wrangler 本地状态、日志、系统文件 |
-
-另外两点：
-
-- AI 的 API key 从来没有写进文件，它只存在用户浏览器的 `localStorage` 里，所以不用担心提交时泄露；也请不要把 key 填进 `public/js/config.js`。
-- `public/assets/hero-banner.jpg` 是课本素材（你已取得授权），可以随仓库发布，但对外公开时请确认授权范围允许公开托管。
-- `wrangler.toml` 里的 `database_id` 不是密钥，可以提交；真正的 D1 访问由 Cloudflare 账号权限控制。
-
-首次发布：
-
-```bash
-git init
-git add -A
-git commit -m "Ask Dr. Martin"
-git branch -M main
-git remote add origin git@github.com:<用户名>/<仓库名>.git
-git push -u origin main
-```
-
-## 部署到 Cloudflare Pages
-
-这个项目就是按 **Pages 全栈**（静态资源 + Functions + D1）组织的，不需要改代码。
-
-### 1. 创建 D1 数据库
+1. 创建数据库（若还没有）：
 
 ```bash
 npx wrangler login
 npx wrangler d1 create ask-dr-martin-db
 ```
 
-把输出里的 `database_id` 填进 [wrangler.toml](./wrangler.toml)：
-
-```toml
-[[d1_databases]]
-binding = "DB"
-database_name = "ask-dr-martin-db"
-database_id = "真正的 id"
-```
-
-然后建表：
+把输出的 `database_id` 填进 `wrangler.toml` 的 `[[d1_databases]]`（binding 必须是 `DB`）。首次或改过 `schema.sql` 后应用表结构：
 
 ```bash
-npm run db:init    # = wrangler d1 execute ask-dr-martin-db --remote --file=./schema.sql
+npm run db:init          # 远端 D1：wrangler d1 execute ask-dr-martin-db --remote --file=./schema.sql
 ```
 
-> `schema.sql` 里全是 `CREATE TABLE IF NOT EXISTS`，**重复执行是安全的**。
-> 以后只要 `schema.sql` 改了（比如新增 `user_settings`），就要再跑一次 `npm run db:init`，
-> 否则线上会报 `D1_ERROR: no such table: xxx`。
-
-### 2. 部署
-
-**方式一：直接上传**
+2. 设置加密密钥：
 
 ```bash
-npx wrangler pages deploy public --project-name ask-dr-martin
+openssl rand -base64 32
+npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
 ```
 
-**方式二：接 GitHub（推荐，push 自动部署）**
+3. 部署，二选一：
 
-Dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to Git**，选择仓库后：
+- **直接上传**：`npm run deploy`，或 `npx wrangler pages deploy public --project-name ask-dr-martin`。
+- **接 GitHub（推荐）**：Dashboard → Workers & Pages → Create → Pages → Connect to Git，选择仓库后设置：
 
 | 设置 | 值 |
 | --- | --- |
@@ -378,31 +297,379 @@ Dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to 
 | Build command | 留空 |
 | Build output directory | `public` |
 
-`functions/` 必须在仓库根目录（不能放进 `public/`），Pages 会自动把它编译成 `/api/*`；
-`functions/` 里可以用相对路径 import 仓库内其他目录（本项目就从 `src/api/` 引入业务逻辑）。
-如果是在 Dashboard 里创建的 D1，记得去 **Settings → Bindings → D1 database** 把变量名设为 `DB`。
+`functions/` 必须留在仓库根目录（不能放进 `public/`），Pages 会自动把它编译成 `/api/*`；`functions/` 可以用相对路径 import `src/api/`。如果 D1 是在 Dashboard 创建的，到 **Settings → Bindings → D1 database** 确认变量名是 `DB`。
 
-### 3. 验证
+4. 验证：`GET https://<项目>.pages.dev/api/health` 返回 `{"ok":true}`；打开页面后 `GET /api/questions` 能取到 `{questions:[], total:0, ...}`；注册一个测试账号、保存 AI 设置并提一个问题。
 
-部署完成后打开 `https://<项目>.pages.dev/api/health`，应返回 `{"ok":true}`；
-再在页面右上角注册一个账号、提一个问题，答案应该出现在 Q&A 列表里。
+**部署常见问题**
 
-首次部署或改了 `schema.sql` 之后记得跑一次 `npm run db:init`。
-
-### 常见问题
-
-| 现象 | 原因 |
+| 现象 | 原因 / 处理 |
 | --- | --- |
-| `/api/*` 返回 `{"error":{"code":"db_unbound"}}` | 没绑定 D1，或绑定名不是 `DB` |
-| `/api/*` 返回 `no such table: xxx` | 没有执行 `schema.sql`（本地/远端搞混了）；远端用 `npm run db:init` |
-| `/api/*` 返回 `{"error":{"code":"schema_missing"}}` | 数据库缺表，执行 `npm run db:init`（远端）或 `npm run db:init:local`（本地） |
-| 静态页面 404 | Build output directory 没设成 `public` |
-| 登录一直 401 | 密码哈希算法只支持 PBKDF2；旧版 scrypt 本地库需要重建 |
+| `{"error":{"code":"db_unbound"}}` | 没有绑定 D1，或绑定变量名不是 `DB` |
+| `no such table: xxx` | 本地/远端搞混了，或改了 schema 没重新应用；远端跑 `npm run db:init` |
+| `{"error":{"code":"schema_missing"}}` | 同上，按 message 里的命令执行 |
+| 静态页面 404 | Pages 的 Build output directory 不是 `public` |
+| 保存 AI 设置返回 500 | 查看 Pages 日志；多数是远端 D1 缺表，跑 `npm run db:init` |
+| 登录一直 401 | 密码哈希只支持 `pbkdf2`；旧的 scrypt 本地库需要重建（删除本地 DB） |
 
-## 说明
+#### 发布到 GitHub 之前
 
-- 横幅图片来自课本页面，已按你的说明取得版权许可；`assets/hero-banner.jpg` 中保留了
-  医生照片与跑者剪影，仅把原图上的标题和搜索框抹掉，以便叠加可用的 HTML 控件。
-  其余内容（俱乐部、新闻、服务）是示例数据，集中在 `js/data.js`，替换即可。
-- 本地数据库默认写在 `server/data/`（已在 `.gitignore` 中忽略），删掉它即可清空本地账户。
-- 线上数据在 D1 里，清空用 `npx wrangler d1 execute ask-dr-martin-db --remote --command "DELETE FROM answers; DELETE FROM sessions; DELETE FROM users;"`。
+可以提交：`public/`（含 `vendor/`）、`functions/`、`src/`、`server/`、`schema.sql`、`wrangler.toml`、`package.json`、`README.md`。`wrangler.toml` 里的 `database_id` 不是密钥，可以提交。
+
+**不要提交**（`.gitignore` 已覆盖）：
+
+| 路径 | 原因 |
+| --- | --- |
+| `server/data/`、`*.db`、`*.db-shm`、`*.db-wal` | 本地 SQLite，含注册邮箱与密码哈希 |
+| `.env`、`.env.*`、`.dev.vars` | 本地密钥/环境变量（`SETTINGS_KEY` 等） |
+| `*.pem`、`*.key` | 私钥/密钥文件 |
+| `node_modules/`、`.wrangler/`、`*.log`、`.DS_Store` | 依赖缓存、Wrangler 本地状态、日志、系统文件 |
+
+其他说明：
+
+- 代码里没有硬编码密钥；AI API key 由用户在页面上输入，登录后加密存进 D1，未登录只存在浏览器。
+- `public/assets/hero-banner.jpg` 是课本素材（已获授权），对外公开时请确认授权范围允许公开托管；`public/vendor/` 内各库的许可证在 `public/vendor/licenses/`。
+- 仓库本身没有附带项目许可证文件；如需开源请自行补充。
+
+#### 已知限制
+
+- 没有邮箱验证、找回密码或多因素认证；用户名不可修改。
+- `GET /api/questions` 是公开的，Q&A 会向所有人显示提问者用户名、问题和回答。
+- 登录限流是每个 Worker isolate 内存里的计数，不是全局精确限流。
+- 会话令牌和未登录时的 AI key 存在浏览器 `localStorage`；登录后 AI key 由服务器保管并以加密形式存 D1（未配置 `SETTINGS_KEY` 时为明文），浏览器需要拿到解密后的 key 直连服务商。
+- 俱乐部 “加入” 是演示交互，不会写入服务器。
+- 没有自动化测试，只有手工验证流程。
+
+---
+
+## English
+
+This document has two parts: a **user guide** (how to use the site) and a **contributor guide** (how to run, change and deploy it).
+
+### User guide
+
+#### What is on the site
+
+| Area | What it does |
+| --- | --- |
+| Header | Five tabs **HOME / CLUBS / NEWS / SERVICES / Q&A**, with mouse, keyboard `←` `→` `Home` `End` and hash deep links such as `#qa`; the account form and ⚙ AI settings sit on the right |
+| HOME | Introduction, live Answers on file / Clubs / Services counts, a Latest answer card, four destination cards and the two most recent news items |
+| CLUBS | Sample running clubs; `Join this club` asks you to log in first (demo interaction) |
+| NEWS | Sample clinic hours and community news |
+| SERVICES | Consultations, health checks, nutrition/recovery plans and running injury screening |
+| Q&A | Shows the public question list first; opening a question switches to the answer view, and `← All questions` goes back |
+| Hero | Textbook banner image with a live question box; submitting switches to Q&A and shows the answer |
+
+Clubs, news, services, guidelines and the archived Q&A are sample content collected in `public/js/data.js`; edit that file to use your own copy.
+
+#### Quick start
+
+The live site is deployed on Cloudflare Pages. To run it locally:
+
+```bash
+npm start
+# open http://127.0.0.1:8787
+```
+
+Requires Node.js 22.5 or newer. `npm start` needs no `npm install`: the project has no npm dependencies and the front-end libraries are vendored in `public/vendor/`.
+
+You can browse every tab and read the archived answer without an account. Asking a new question requires an OpenAI-compatible endpoint, model and API key in ⚙ **AI settings**.
+
+#### Asking questions
+
+1. Type a question in the hero box and press `find` (or Enter). The page switches to **Q&A**.
+2. **No API key configured**: if the question matches the built-in archive entry, its answer is shown; otherwise you are asked to configure AI settings.
+3. **Key configured**: the browser calls `POST {baseUrl}/chat/completions` (OpenAI-compatible) directly with Dr. Martin's system prompt and the signed-in username (so the reply opens with `Hi <username>,`). While waiting it shows “Dr. Martin is reading your question…”, with a 45-second timeout.
+4. Errors are distinguished: rejected key (401/403), missing endpoint or model (404), rate limit (429), network/CORS failure, timeout and empty answer, with actions such as retry, open AI settings or show the archived answer.
+5. On success, a signed-in user's question and answer are saved to the account (`POST /api/answers`); signed-out visitors keep up to 20 entries in this browser's `localStorage`. Errors, cancellations and archive-only hits are not saved.
+
+**Answers support Markdown and KaTeX math** (sanitized before display; see the contributor guide for details):
+
+- Markdown: headings, bold/italic, lists, tables, block quotes, inline code/code blocks, links.
+- Math: `$...$`, `$$...$$`, `\(...\)`, `\[...\]`; the mhchem extension supports `$\ce{H2O}$`, `$$\ce{2H2 + O2 -> 2H2O}$$`, and bare `\ce{...}` / `\pu{...}` without dollar signs.
+- The trailing `Dr. Martin` is shown in italics; “click here” in the body opens the Running guidelines modal.
+
+**Voice**: Dr. Martin's system prompt mirrors the textbook reply — warm, confident and deliberately vague (“useful yet useless”), with repeated blood-flow phrases, parallel `It will…` clauses, oddly specific but generic numbers, and the fixed “click here. I hope this will help!” / `Best Regards,` / `Dr. Martin` ending. A safety valve tells readers with urgent symptoms (chest pain, fainting, heavy bleeding, suicidal thoughts) to see a doctor today.
+
+#### Accounts
+
+- `Sign Up` shows **Email → Username → Password → Repeat Password**; press `Sign Up` again to finish. Usernames are 3–20 characters of letters, digits, `.`, `_` or `-`, unique site-wide (case-insensitive), and appear as the Q&A author and in Dr. Martin's greeting.
+- `Login` takes **email + password only** (password at least 8 characters); usernames cannot be used to log in.
+- When signed in the header shows `Hi, username` and `Log out`; the session lives in browser `localStorage` and expires after 30 days.
+- Sign-up currently needs **no email verification code**, and there is no password-reset flow yet.
+- Answers saved to an account stay in Q&A across browsers; your own entries are labelled `You · date`.
+
+> **Q&A is public**: `GET /api/questions` collects answered questions from all signed-in users, so any visitor (including signed-out ones) can see the question, answer and the asker's **username**. The opening `Hi <name>,` line is hidden from everyone except the asker. Signed-out local history never enters the public list. If you do not want this, add authentication to `/questions` in `src/api/handler.js` or remove the route.
+
+#### AI settings
+
+Click the ⚙ button in the header to open **AI settings**:
+
+| Field | Meaning |
+| --- | --- |
+| Endpoint base URL | Defaults to `https://api.openai.com/v1`; any OpenAI-compatible service, starting with http(s) |
+| Model | Defaults to `gpt-4o-mini` |
+| API key | Your provider key |
+
+- **Signed in**: settings are stored per account through `GET/POST /api/settings`, follow you across devices, and replace the local copy on save. The server encrypts the key with `SETTINGS_KEY` using AES-256-GCM before writing to D1.
+- **Signed out**: settings are written only to `localStorage("adm.ai.settings")`. On the first sign-in or sign-up, if the account has no settings yet, the local copy is uploaded and removed; otherwise the account's settings win.
+- The browser **calls your endpoint directly**, so that service must allow **CORS** from this page; otherwise you will see a network error.
+- The server decrypts the key only for the authenticated owner (the browser needs it to call the provider) over HTTPS. Without `SETTINGS_KEY` the key is stored as plaintext in D1; configure it before a public deployment.
+
+#### User troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| “AI answers need a key” | Open ⚙ and save an endpoint, model and API key |
+| Network error / CORS | Check the endpoint URL and that the provider allows cross-origin requests, or use one that does |
+| “Endpoint or model not found” | Check the base URL (usually ends in `/v1`) and model name |
+| A recent answer is missing | Answers are saved only for signed-in users; signed-out history is per browser and capped at 20 |
+| Read other readers' questions | Open the Q&A tab; use `Show older questions` past the first 50 |
+
+### Contributor guide
+
+#### Stack and architecture
+
+- **Front end**: plain HTML + CSS + JavaScript, no bundler, no build step, no runtime npm dependencies.
+- **Back end**: one shared implementation in `src/api/`, reused by two thin adapters:
+  - `functions/api/[[path]].js` → Cloudflare Pages Functions (production `/api/*`);
+  - `server/dev.mjs` + `server/d1-node.mjs` → local Node dev server (`node:sqlite` pretending to be D1).
+- **Database**: Cloudflare D1 (SQLite-compatible), schema in `schema.sql`.
+- **Third-party front-end libraries**: vendored under `public/vendor/` (marked, DOMPurify, KaTeX + mhchem); no CDN at runtime.
+
+```
+Browser (public/)
+   │  fetch /api/*
+   ▼
+functions/api/[[path]].js ──► src/api/handler.js ──► D1 (binding: DB)
+                                   ▲
+          server/dev.mjs ──────────┘  (local: node:sqlite via server/d1-node.mjs)
+```
+
+#### Project layout
+
+```
+public/                        Cloudflare Pages build output directory
+  index.html                   page structure: header, hero, five tab panels, modals
+  styles.css                   all styles (responsive, Markdown/KaTeX styling, ...)
+  assets/hero-banner.jpg       hero image (cropped from the textbook page, with permission)
+  js/config.js                 optional: window.ADM_API_BASE for a separate API origin
+  js/data.js                   static data: archived Q&A, clubs, news, services, guidelines
+  js/ai.js                     AI settings read/migrate, system prompt, OpenAI-compatible request, errors
+  js/auth.js                   account/questions/settings API client, session persistence
+  js/markdown.js               Markdown + KaTeX (mhchem) rendering and DOMPurify sanitising
+  js/app.js                    tab routing, account form, Q&A views, Home rendering, modals, toasts
+  vendor/                      vendored libraries (with licenses/)
+    marked.umd.js              marked 18.4.2 (Markdown)
+    purify.min.js              DOMPurify 3.5.2 (HTML sanitising)
+    katex/                     KaTeX 0.19.1: katex.min.js/.css, mhchem.min.js, fonts/*.woff2
+
+functions/api/[[path]].js      Pages Function entry, delegates to handleApi
+src/api/                       ES modules shared by Workers and Node
+  handler.js                   routing, validation, D1 queries, throttling, settings encryption
+  http.js                      JSON/error/CORS, body reader, email and Bearer parsing
+  crypto.js                    PBKDF2 password hashing, AES-GCM, random tokens, SHA-256
+server/                        local development only (not deployed)
+  dev.mjs                      static file server + the same handler
+  d1-node.mjs                  node:sqlite → D1 prepare/bind adapter
+schema.sql                     users / sessions / answers / user_settings
+wrangler.toml                  Pages project config and D1 binding
+package.json                   npm scripts (no dependencies)
+README.md                      this file
+```
+
+#### Local development
+
+##### Option A: Node dev server (recommended, lightest)
+
+```bash
+npm start        # node server/dev.mjs, http://127.0.0.1:8787 by default
+```
+
+- Uses built-in `node:sqlite` (Node ≥ 22.5) and applies `schema.sql` to the local database on start-up.
+- Runs exactly the same `src/api/` code as production.
+- Also reads `.dev.vars` at the project root (exported shell variables take precedence); `.dev.vars` is gitignored.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SETTINGS_KEY` | empty | Master key for encrypting `user_settings.api_key`; empty means plaintext plus a start-up warning |
+| `PORT` | `8787` | Listen port |
+| `HOST` | `127.0.0.1` | Listen host |
+| `ADM_DB` | `server/data/ask-dr-martin.db` | Local SQLite file path |
+
+Delete `server/data/` (or the file `ADM_DB` points at) to reset local accounts and questions.
+
+##### Option B: Wrangler / real Workers runtime
+
+```bash
+npm run db:init:local   # first time: wrangler d1 execute ask-dr-martin-db --local --file=./schema.sql
+npm run dev             # wrangler pages dev; it prints the URL (port 8788 by default)
+```
+
+Put `SETTINGS_KEY` in `.dev.vars` for Wrangler. Local D1 state lives in `.wrangler/` (gitignored). The first Wrangler run downloads Wrangler through `npx` and needs network access.
+
+##### Opening `public/index.html` directly
+
+Double-clicking the file (`file://`) also works: `auth.js` points API calls at `http://127.0.0.1:8787` (start the local server first; the API allows CORS). You can also set `window.ADM_API_BASE` in `public/js/config.js` (or `localStorage["adm.api.base"]`) to another origin.
+
+#### API reference
+
+Every endpoint lives under `/api` and returns JSON on success. Errors share one shape:
+
+```json
+{ "error": { "code": "invalid_credentials", "message": "Wrong email or password." } }
+```
+
+Authenticated endpoints take `Authorization: Bearer <token>`. Request bodies are capped at 64 KB; invalid JSON returns 400 `invalid_json` and an oversized body returns 413 `payload_too_large`.
+
+| Method & path | Auth | Request / notes |
+| --- | --- | --- |
+| `POST /api/auth/register` | no | `{email, username, password}` → 201 `{token, expiresAt, user}`. Valid email, username matching `/^[a-zA-Z0-9._-]{3,20}$/`, password 8–200 chars; duplicates return 409 `email_taken` / `username_taken` |
+| `POST /api/auth/login` | no | `{email, password}` (email only) → 200, same body as register. 8 failures per IP + email in 15 minutes returns 429 `too_many_attempts` (per-isolate, best effort) |
+| `POST /api/auth/logout` | optional | Deletes the current session; returns `{ok:true}` |
+| `GET /api/auth/me` | yes | `{user}`; invalid or expired token returns 401 `invalid_session` |
+| `GET /api/questions` | no (public) | All users' answered questions. `?limit=` (1–100, default 50) and `&offset=` (default 0). Returns `{questions:[{id,question,answer,author,mine,createdAt}], total, limit, offset}`; with a token, `mine` marks the caller's own rows and other people's answers have the opening `Hi <name>,` removed |
+| `GET /api/answers` | yes | The caller's own answers: `{answers:[{id,question,answer,createdAt}]}` (the Q&A UI now uses `/api/questions`) |
+| `POST /api/answers` | yes | `{question, answer}` (question 3–500 chars, answer 1–8000 chars); repeating a question for the same user (case-insensitive) updates it instead of duplicating, returning 200/201 `{answer, updated}` |
+| `GET /api/settings` | yes | `{settings: {baseUrl, model, apiKey} or null, encrypted: boolean}`; `apiKey` is decrypted and returned only to the owner |
+| `POST /api/settings` | yes | `{baseUrl, model, apiKey}`: http(s) base URL ≤300 chars, model ≤120, api key ≤400; upserts by `user_id` and returns `{settings, encrypted}` |
+| `GET /api/health` | no | `{ok:true}` |
+
+Any missing table turns into a 503 `schema_missing` whose message contains the `wrangler d1 execute` command to run; a missing D1 binding returns 500 `db_unbound`.
+
+#### Data model
+
+Everything in `schema.sql` uses `CREATE TABLE IF NOT EXISTS`, so re-applying it is safe:
+
+| Table | Key columns | Notes |
+| --- | --- | --- |
+| `users` | `id`, `email` (UNIQUE NOCASE), `username` (UNIQUE NOCASE), `password_hash`, `created_at` | Accounts; password hash format `pbkdf2$sha256$100000$<salt>$<hash>` |
+| `sessions` | `token_hash` (PK), `user_id`, `created_at`, `expires_at` | Sessions; only the SHA-256 of the token is stored, valid for 30 days |
+| `answers` | `id` (PK), `user_id`, `question`, `answer`, `created_at` | User Q&A; unique index `(user_id, lower(question))` makes repeats update; index `(user_id, created_at DESC)` |
+| `user_settings` | `user_id` (PK), `base_url`, `model`, `api_key`, `updated_at` | One row of AI settings per user; `api_key` is ciphertext (see below) |
+
+After changing `schema.sql`, re-apply it: locally `npm run db:init:local`, remotely `npm run db:init`.
+
+**Settings encryption** (`src/api/crypto.js`): `SETTINGS_KEY` is hashed with SHA-256 to an AES-256-GCM key; each write uses a fresh 12-byte IV and stores `enc.v1.<iv-b64url>.<ciphertext-b64url>`.
+
+| Case | Result |
+| --- | --- |
+| `SETTINGS_KEY` set | New writes are encrypted; responses report `encrypted: true` |
+| `SETTINGS_KEY` missing | Falls back to plaintext, `encrypted: false`, with a local start-up warning |
+| Legacy plaintext value (no `enc.v1.` prefix) | Still readable; rewritten as ciphertext on the next save |
+| `SETTINGS_KEY` changed or lost | Old ciphertext cannot be decrypted; that user gets an empty `apiKey` (keeping `baseUrl` and `model`) and must re-enter it |
+
+Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise the count**: Cloudflare Workers' WebCrypto rejects more than 100000 (`Pbkdf2 failed: iteration counts above 100000 are not supported`). The count is stored inside each hash, so existing passwords stay verifiable. Session tokens are 32 random bytes; only their SHA-256 is stored.
+
+#### Front-end structure and answer rendering
+
+- Script order: `vendor/marked.umd.js` → `vendor/purify.min.js` → `vendor/katex/katex.min.js` → `vendor/katex/mhchem.min.js` → `js/config.js` → `js/data.js` → `js/ai.js` → `js/auth.js` → `js/markdown.js` → `js/app.js`.
+- Front-end modules are IIFEs exposing things on `window.ADM`; `app.js` owns routing and views, `auth.js` is the API client, `ai.js` owns settings scope and model calls, and `markdown.js` renders answers.
+- Local storage keys:
+
+| Key | Contents |
+| --- | --- |
+| `adm.session` | Login token and user (30 days) |
+| `adm.ai.settings` | AI settings **while signed out only**; uploaded to the account and removed on sign-in |
+| `adm.qa.history` | Signed-out local Q&A history (up to 20) |
+| `adm.api.base` | (Optional) API origin override; `window.ADM_API_BASE` wins |
+
+**Answer rendering pipeline** (`public/js/markdown.js`):
+
+1. Split a trailing sign-off such as `Best Regards,\nDr. Martin` into separate paragraphs.
+2. `extractMath` replaces maths with placeholders before Markdown parsing: `$...$`, `$$...$$`, `\(...\)`, `\[...\]` and bare `\ce{...}` / `\pu{...}`; `$` inside code spans/blocks is untouched; money such as `$5 and $10` stays text; `*`, `_` and backslashes inside formulas no longer confuse Markdown.
+3. Parse GFM with marked → sanitise with DOMPurify (`USE_PROFILES: html`; forbids `style`/`id` attributes and tags such as `script`, `form`, `img`, `video`, `iframe`; external links get `target="_blank" rel="noopener noreferrer"`).
+4. Restore placeholders with `katex.renderToString` (`throwOnError: false`, `trust: false`), so broken formulas render as error text instead of crashing.
+5. DOM post-processing marks the final `Dr. Martin` paragraph as `.answer-signature` and wires “click here” and `#guidelines` links to the guidelines modal.
+6. The home “Latest answer” preview runs `ADM.markdown.toPlainText()` before truncating.
+
+**Changing the prompt / voice**: edit `SYSTEM_PROMPT` at the top of `public/js/ai.js`. `systemPromptFor(readerName)` appends the `Hi <username>,` instruction when signed in; requests use `temperature: 0.7` with a 45-second client timeout. Keep the urgent-symptom safety valve and verify answers still render as Markdown.
+
+**Adding or upgrading third-party libraries**: the project has no npm dependencies. Drop a browser-ready build into `public/vendor/`, add its LICENSE under `public/vendor/licenses/`, and include it in `index.html` in dependency order; do not switch to a runtime CDN. Only `.woff2` KaTeX fonts are included.
+
+#### Conventions and change workflow
+
+- Keep the front end build-free: ES5-style IIFEs with `var`, sharing through `window.ADM`; API/server code uses native ES modules (`"type": "module"` in `package.json`).
+- Changing `schema.sql`: update both local (`npm run db:init:local`) and remote (`npm run db:init`) databases, or endpoints return 503 `schema_missing`.
+- New endpoint: add the route and handler to `src/api/handler.js`'s `switch (route)`, validate input, return `json` / `fail`, and update the API table here.
+- New UI feature: prefer `public/js/data.js` for data and `app.js` for views; styles live in `styles.css`.
+- Never commit secrets: `.dev.vars`, `.env*`, `server/data/`, `*.db`, `*.log`, `.wrangler/` are gitignored; do not hard-code keys.
+- **There is no automated test suite.** Before submitting, manually verify: register/login/logout, settings save (encrypted when signed in / local when signed out), asking (with key / without key / cancel / timeout), public feed pagination, Markdown tables/code/`$...$`/`\ce{}`, malicious HTML sanitised, and no horizontal overflow on mobile.
+
+#### Deploying to Cloudflare Pages
+
+The project is a **full-stack Pages** app (static assets + Functions + D1); `wrangler.toml` sets `pages_build_output_dir = "public"`.
+
+1. Create the database (if you do not have one):
+
+```bash
+npx wrangler login
+npx wrangler d1 create ask-dr-martin-db
+```
+
+Copy the printed `database_id` into `[[d1_databases]]` in `wrangler.toml` (the binding must be named `DB`). Apply the schema on the first deploy and after every `schema.sql` change:
+
+```bash
+npm run db:init          # remote D1: wrangler d1 execute ask-dr-martin-db --remote --file=./schema.sql
+```
+
+2. Set the encryption secret:
+
+```bash
+openssl rand -base64 32
+npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
+```
+
+3. Deploy, either way:
+
+- **Direct upload**: `npm run deploy`, or `npx wrangler pages deploy public --project-name ask-dr-martin`.
+- **Connect GitHub (recommended)**: Dashboard → Workers & Pages → Create → Pages → Connect to Git, pick the repository, then use:
+
+| Setting | Value |
+| --- | --- |
+| Framework preset | None |
+| Build command | leave empty |
+| Build output directory | `public` |
+
+Keep `functions/` at the repository root (not inside `public/`); Pages compiles it into `/api/*` and it can import `src/api/` via relative paths. If D1 was created in the dashboard, check **Settings → Bindings → D1 database** uses the variable name `DB`.
+
+4. Verify: `GET https://<project>.pages.dev/api/health` returns `{"ok":true}`; `GET /api/questions` returns `{questions:[], total:0, ...}` on a fresh database; register a test account, save AI settings and ask a question.
+
+**Deployment troubleshooting**
+
+| Symptom | Cause / fix |
+| --- | --- |
+| `{"error":{"code":"db_unbound"}}` | D1 not bound, or the binding is not named `DB` |
+| `no such table: xxx` | Wrong local/remote database, or schema not re-applied; run `npm run db:init` for remote |
+| `{"error":{"code":"schema_missing"}}` | Same as above; run the command in the message |
+| Static page 404 | Pages Build output directory is not `public` |
+| Saving AI settings returns 500 | Check Pages logs; usually a missing remote table — run `npm run db:init` |
+| Login always 401 | Password hashes support `pbkdf2` only; rebuild old scrypt local databases (delete the local DB) |
+
+#### Before publishing to GitHub
+
+Safe to commit: `public/` (including `vendor/`), `functions/`, `src/`, `server/`, `schema.sql`, `wrangler.toml`, `package.json`, `README.md`. `database_id` in `wrangler.toml` is not a secret and can be committed.
+
+**Do not commit** (already covered by `.gitignore`):
+
+| Path | Why |
+| --- | --- |
+| `server/data/`, `*.db`, `*.db-shm`, `*.db-wal` | Local SQLite with registered emails and password hashes |
+| `.env`, `.env.*`, `.dev.vars` | Local secrets/environment (`SETTINGS_KEY`, etc.) |
+| `*.pem`, `*.key` | Private keys |
+| `node_modules/`, `.wrangler/`, `*.log`, `.DS_Store` | Dependency cache, Wrangler local state, logs, OS files |
+
+Other notes:
+
+- No secrets are hard-coded. Users enter their own AI API key; it is encrypted into D1 when signed in and kept only in the browser when signed out.
+- `public/assets/hero-banner.jpg` comes from the textbook (used with permission); confirm that permission covers public hosting before publishing. Licences for vendored libraries live in `public/vendor/licenses/`.
+- The repository does not include a project licence file; add one if you open-source it.
+
+#### Known limitations
+
+- No email verification, password reset or multi-factor authentication; usernames cannot be changed.
+- `GET /api/questions` is public: Q&A exposes asker usernames, questions and answers to everyone.
+- Login throttling is an in-memory counter per Worker isolate, not a precise global rate limit.
+- Session tokens and signed-out AI keys live in `localStorage`; signed-in AI keys are held by the server in encrypted form in D1 (plaintext without `SETTINGS_KEY`), and the browser receives the decrypted key to call the provider directly.
+- Club “Join” is a demo interaction and is not persisted server-side.
+- No automated tests; verification is a manual checklist.
