@@ -250,6 +250,20 @@
   </div>
 </div>
 
+<div class="modal" id="delete-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close delete dialog">&times;</button>
+    <h2 id="delete-title">Delete this question?</h2>
+    <p class="modal-lead" id="delete-lead">This removes the question and its answer from the shared Q&amp;A for everyone. This cannot be undone.</p>
+    <p class="delete-target" id="delete-target" hidden></p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" data-close-modal id="cancel-delete">Cancel</button>
+      <button class="btn danger" type="button" id="confirm-delete">Delete question</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast-stack" id="toast-stack" role="status" aria-live="polite"></div>
 
 <script src="vendor/marked.umd.js"></script>

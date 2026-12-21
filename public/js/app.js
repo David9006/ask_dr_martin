@@ -668,6 +668,13 @@
   var answerBody = $('#qa-answer-body');
   var backButton = $('#qa-back');
   var lastQuestionButton = null;
+  var deleteModal = $('#delete-modal');
+  var deleteLead = $('#delete-lead');
+  var deleteTarget = $('#delete-target');
+  var confirmDeleteButton = $('#confirm-delete');
+  var pendingDelete = null;
+  var currentAnswerId = null;
+  var currentAnswerQuestion = '';
 
   function scrollToQAPanel() {
     var panel = tabPanels.qa;
@@ -704,6 +711,7 @@
   if (!Array.isArray(history)) history = [];
 
   var activeController = null;
+  var askRun = 0;
   var currentAnswerText = '';
 
   var SIGN_OFF = /^(best|kind|warm|warmest)?\s*(regards|wishes)\s*,?$/i;
@@ -756,12 +764,18 @@
 
   function showAnswer(opts) {
     currentAnswerText = opts.text;
+    currentAnswerId = opts.id || null;
+    currentAnswerQuestion = opts.question || '';
+    var canDelete = Boolean(opts.canDelete && currentAnswerId);
     showQAAnswer();
     answerBody.innerHTML =
       answerHead(opts.question, opts.eyebrow || 'Dr. Martin answers') +
       '<div class="answer-body">' + formatAnswer(opts.text) + '</div>' +
       '<div class="answer-foot"><span>' + escapeHtml(opts.meta || '') + '</span>' +
-        '<button class="btn ghost small" type="button" id="copy-answer">Copy answer</button>' +
+        '<div class="answer-foot-actions">' +
+          (canDelete ? '<button class="btn ghost small danger" type="button" id="delete-answer">Delete question</button>' : '') +
+          '<button class="btn ghost small" type="button" id="copy-answer">Copy answer</button>' +
+        '</div>' +
       '</div>';
 
     var copyButton = $('#copy-answer');
@@ -778,6 +792,108 @@
         }
       });
     }
+
+    var deleteButton = $('#delete-answer');
+    if (deleteButton) {
+      deleteButton.addEventListener('click', function () {
+        openDeleteConfirm(opts.id || currentAnswerId, opts.question, opts.localOnly);
+      });
+    }
+  }
+
+  function ensureDeleteAction(answerId, questionText) {
+    if (!answerId || !answerBody) return;
+    currentAnswerId = answerId;
+    var actions = answerBody.querySelector('.answer-foot-actions');
+    if (!actions || actions.querySelector('#delete-answer')) return;
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'delete-answer';
+    button.className = 'btn ghost small danger';
+    button.textContent = 'Delete question';
+    button.addEventListener('click', function () {
+      openDeleteConfirm(answerId, questionText);
+    });
+    actions.insertBefore(button, actions.firstChild);
+  }
+
+  function openDeleteConfirm(answerId, questionText, localOnly) {
+    if (!deleteModal || !answerId) return;
+    pendingDelete = { id: answerId, local: Boolean(localOnly) };
+    if (deleteLead) {
+      deleteLead.textContent = pendingDelete.local
+        ? 'This removes the question and its answer from this browser. This cannot be undone.'
+        : 'This removes the question and its answer from the shared Q&A for everyone. This cannot be undone.';
+    }
+    if (deleteTarget) {
+      deleteTarget.textContent = questionText || '';
+      deleteTarget.hidden = !questionText;
+    }
+    if (confirmDeleteButton) {
+      confirmDeleteButton.disabled = false;
+      confirmDeleteButton.textContent = 'Delete question';
+    }
+    openModal(deleteModal);
+  }
+
+  if (confirmDeleteButton) {
+    confirmDeleteButton.addEventListener('click', function () {
+      if (!pendingDelete) return;
+      var id = pendingDelete.id;
+
+      if (pendingDelete.local) {
+        pendingDelete = null;
+        closeModal(deleteModal);
+        history = history.filter(function (entry) {
+          return entry.id !== id;
+        });
+        writeJSON(STORAGE.history, history);
+        renderQAList();
+        renderHome();
+        showQAList(false);
+        toast('Question deleted.', 'success');
+        return;
+      }
+
+      confirmDeleteButton.disabled = true;
+      confirmDeleteButton.textContent = 'Deleting…';
+
+      ADM.auth.deleteAnswer(id).then(function () {
+        pendingDelete = null;
+        closeModal(deleteModal);
+        feed.items = feed.items.filter(function (entry) {
+          return entry.id !== id;
+        });
+        feed.total = Math.max(0, feed.total - 1);
+        renderQAList();
+        renderHome();
+        showQAList(false);
+        toast('Question deleted.', 'success');
+        var first = qaList && qaList.querySelector('.qa-item');
+        if (first) first.focus();
+      }).catch(function (err) {
+        if (err && err.code === 'answer_not_found') {
+          pendingDelete = null;
+          closeModal(deleteModal);
+          feed.items = feed.items.filter(function (entry) {
+            return entry.id !== id;
+          });
+          feed.total = Math.max(0, feed.total - 1);
+          renderQAList();
+          renderHome();
+          showQAList(false);
+          toast('That question no longer exists.', 'error');
+          return;
+        }
+        confirmDeleteButton.disabled = false;
+        confirmDeleteButton.textContent = 'Delete question';
+        if (err && err.code === 'invalid_session') {
+          toast('Please log in again to delete this question.', 'error');
+          return;
+        }
+        toast((err && err.message) || 'Could not delete the question. Try again.', 'error');
+      });
+    });
   }
 
   function showPending(question) {
@@ -846,13 +962,15 @@
   function recordAnswer(question, answer) {
     if (!ADM.auth.getUser()) {
       pushHistory(question, answer);
-      return;
+      return Promise.resolve(null);
     }
 
-    ADM.auth.saveAnswer(question, answer).then(function () {
+    return ADM.auth.saveAnswer(question, answer).then(function (saved) {
       loadFeed(true, { quiet: true });
+      return saved;
     }).catch(function () {
       toast('That answer could not be saved to your account. Check the connection to the server.', 'error');
+      return null;
     });
   }
 
@@ -963,7 +1081,9 @@
         question: mine.question,
         text: mine.answer,
         eyebrow: 'Your last answer',
-        meta: 'Answered ' + formatDate(mine.createdAt)
+        meta: 'Answered ' + formatDate(mine.createdAt),
+        id: mine.id,
+        canDelete: true
       };
     }
 
@@ -973,7 +1093,10 @@
         question: local.question,
         text: local.answer,
         eyebrow: 'Your last answer',
-        meta: 'Saved on this device · ' + formatDate(local.at)
+        meta: 'Saved on this device · ' + formatDate(local.at),
+        id: local.id,
+        canDelete: true,
+        localOnly: true
       };
     }
 
@@ -983,7 +1106,9 @@
         question: shared.question,
         text: shared.answer,
         eyebrow: 'Latest from the Q&A',
-        meta: 'Asked by ' + shared.author + ' · ' + formatDate(shared.createdAt)
+        meta: 'Asked by ' + shared.author + ' · ' + formatDate(shared.createdAt),
+        id: shared.id,
+        canDelete: shared.mine
       };
     }
 
@@ -1036,7 +1161,10 @@
             question: item.question,
             text: item.text,
             eyebrow: item.eyebrow,
-            meta: item.meta
+            meta: item.meta,
+            id: item.id,
+            canDelete: item.canDelete,
+            localOnly: item.localOnly
           });
         });
       }
@@ -1097,7 +1225,9 @@
           question: shared.question,
           text: shared.answer,
           eyebrow: shared.mine ? 'Your question' : 'Asked by ' + shared.author,
-          meta: 'Answered by Dr. Martin · ' + formatDate(shared.createdAt)
+          meta: 'Answered by Dr. Martin · ' + formatDate(shared.createdAt),
+          id: shared.id,
+          canDelete: shared.mine
         });
         return;
       }
@@ -1111,7 +1241,10 @@
           question: entry.question,
           text: entry.answer,
           eyebrow: 'Previous answer',
-          meta: 'Saved on this device · ' + formatDate(entry.at)
+          meta: 'Saved on this device · ' + formatDate(entry.at),
+          id: entry.id,
+          canDelete: true,
+          localOnly: true
         });
         return;
       }
@@ -1170,6 +1303,99 @@
     return bestScore >= 2 ? best : null;
   }
 
+  var NON_ALNUM = (function () {
+    try {
+      return new RegExp('[^\\p{L}\\p{N}]+', 'gu');
+    } catch (err) {
+      return /[^a-z0-9]+/g;
+    }
+  })();
+
+  // Two questions are duplicates when they differ only in punctuation,
+  // whitespace or letter case ("Why run?!" and " why  RUN " both become "whyrun").
+  function normalizeQuestionKey(text) {
+    var value = String(text || '');
+    if (typeof value.normalize === 'function') {
+      try {
+        value = value.normalize('NFKC');
+      } catch (err) {
+        /* engines without String.normalize */
+      }
+    }
+    return value.toLowerCase().replace(NON_ALNUM, '');
+  }
+
+  function sharedDuplicateView(entry) {
+    return {
+      id: entry.id,
+      canDelete: Boolean(entry.mine),
+      question: entry.question,
+      text: entry.answer,
+      eyebrow: entry.mine ? 'Your earlier question' : 'Already answered',
+      meta: entry.mine
+        ? 'Answered by Dr. Martin · ' + formatDate(entry.createdAt)
+        : 'Asked by ' + entry.author + ' · ' + formatDate(entry.createdAt)
+    };
+  }
+
+  function findLocalDuplicate(question) {
+    var key = normalizeQuestionKey(question);
+    if (!key) return null;
+
+    var seed = ADM.seedQA.filter(function (entry) {
+      return normalizeQuestionKey(entry.question) === key;
+    })[0];
+    if (seed) {
+      return {
+        source: 'archive',
+        view: {
+          question: seed.question,
+          text: seed.answer,
+          eyebrow: 'From the archive',
+          meta: 'Archived answer · ' + (seed.author || 'reader')
+        }
+      };
+    }
+
+    if (!ADM.auth.getUser()) {
+      var local = history.filter(function (entry) {
+        return normalizeQuestionKey(entry.question) === key;
+      })[0];
+      if (local) {
+        return {
+          source: 'history',
+          view: {
+            question: local.question,
+            text: local.answer,
+            eyebrow: 'Your earlier question',
+            meta: 'Saved on this device · ' + formatDate(local.at),
+            id: local.id,
+            canDelete: true,
+            localOnly: true
+          }
+        };
+      }
+    }
+
+    var shared = feed.items.filter(function (entry) {
+      return normalizeQuestionKey(entry.question) === key;
+    })[0];
+    if (shared) return { source: 'shared', view: sharedDuplicateView(shared) };
+    return null;
+  }
+
+  function findDuplicate(question) {
+    var local = findLocalDuplicate(question);
+    if (local) return Promise.resolve(local);
+
+    if (!ADM.auth || typeof ADM.auth.findQuestion !== 'function') return Promise.resolve(null);
+    return ADM.auth.findQuestion(question).then(function (entry) {
+      return entry ? { source: 'shared', view: sharedDuplicateView(entry) } : null;
+    }).catch(function () {
+      return null;
+    });
+  }
+
   function askQuestion(rawQuestion) {
     var question = String(rawQuestion || '').trim();
     if (!question) {
@@ -1184,77 +1410,101 @@
       previous.abort();
     }
 
+    var run = ++askRun;
     ai.whenReady().then(function (settings) {
-      deliverQuestion(question, settings);
+      if (run !== askRun) return;
+      deliverQuestion(question, settings, run);
     });
   }
 
-  function deliverQuestion(question, settings) {
-    var fallback = matchSeed(question);
+  function deliverQuestion(question, settings, run) {
+    findDuplicate(question).then(function (duplicate) {
+      if (run !== askRun) return;
 
-    if (!ai.isConfigured(settings)) {
-      if (fallback) {
-        showAnswer({
-          question: fallback.question,
-          text: fallback.answer,
-          eyebrow: 'From the archive',
-          meta: 'Archived answer · ' + (fallback.author || 'reader') + ' — add an API key for new questions'
-        });
-      } else {
-        showSetup(question, null);
+      if (duplicate) {
+        showAnswer(duplicate.view);
+        toast('That question has been answered before — showing the earlier answer.', 'success');
+        return;
       }
-      return;
-    }
 
-    showPending(question);
+      var fallback = matchSeed(question);
 
-    var controller = new AbortController();
-    activeController = controller;
-    var timedOut = false;
-    var timer = setTimeout(function () {
-      timedOut = true;
-      controller.abort();
-    }, 45000);
-
-    var account = ADM.auth.getUser();
-    ai.ask(question, {
-      settings: settings,
-      signal: controller.signal,
-      readerName: account ? account.username : ''
-    })
-      .then(function (result) {
-        clearTimeout(timer);
-        if (activeController !== controller) return;
-        activeController = null;
-        recordAnswer(question, result.text);
-        showAnswer({
-          question: question,
-          text: result.text,
-          eyebrow: 'Dr. Martin answers',
-          meta: 'Answered by Dr. Martin'
-        });
-      })
-      .catch(function (err) {
-        clearTimeout(timer);
-        if (activeController !== controller) return;
-        activeController = null;
-
-        if (err && err.name === 'AbortError') {
-          if (timedOut) {
-            showError(question, { code: 'timeout' }, fallback);
-          } else {
-            showQAAnswer();
-            answerBody.innerHTML =
-              answerHead(question, 'Your question') +
-              '<div class="notice"><strong>Request cancelled.</strong> Ask again whenever you are ready.</div>' +
-              '<div class="answer-actions"><button class="btn ghost small" type="button" id="answer-retry">Try again</button></div>';
-            bindAnswerActions(question, fallback);
-          }
-          return;
+      if (!ai.isConfigured(settings)) {
+        if (fallback) {
+          showAnswer({
+            question: fallback.question,
+            text: fallback.answer,
+            eyebrow: 'From the archive',
+            meta: 'Archived answer · ' + (fallback.author || 'reader') + ' — add an API key for new questions'
+          });
+        } else {
+          showSetup(question, null);
         }
+        return;
+      }
 
-        showError(question, err, fallback);
-      });
+      showPending(question);
+
+      var controller = new AbortController();
+      activeController = controller;
+      var timedOut = false;
+      var timer = setTimeout(function () {
+        timedOut = true;
+        controller.abort();
+      }, 45000);
+
+      var account = ADM.auth.getUser();
+      ai.ask(question, {
+        settings: settings,
+        signal: controller.signal,
+        readerName: account ? account.username : ''
+      })
+        .then(function (result) {
+          clearTimeout(timer);
+          if (activeController !== controller) return;
+          activeController = null;
+
+          showAnswer({
+            question: question,
+            text: result.text,
+            eyebrow: 'Dr. Martin answers',
+            meta: 'Answered by Dr. Martin'
+          });
+
+          recordAnswer(question, result.text).then(function (saved) {
+            if (run !== askRun || !saved) return;
+            if (saved.duplicate && saved.answer) {
+              showAnswer(sharedDuplicateView(saved.answer));
+              toast('That question has been answered before — showing the earlier answer.', 'success');
+              return;
+            }
+            if (saved.answer && currentAnswerQuestion === question && !answerEl.hidden) {
+              ensureDeleteAction(saved.answer.id, question);
+            }
+          });
+        })
+        .catch(function (err) {
+          clearTimeout(timer);
+          if (activeController !== controller) return;
+          activeController = null;
+
+          if (err && err.name === 'AbortError') {
+            if (timedOut) {
+              showError(question, { code: 'timeout' }, fallback);
+            } else {
+              showQAAnswer();
+              answerBody.innerHTML =
+                answerHead(question, 'Your question') +
+                '<div class="notice"><strong>Request cancelled.</strong> Ask again whenever you are ready.</div>' +
+                '<div class="answer-actions"><button class="btn ghost small" type="button" id="answer-retry">Try again</button></div>';
+              bindAnswerActions(question, fallback);
+            }
+            return;
+          }
+
+          showError(question, err, fallback);
+        });
+    });
   }
 
   function runHeroSearch() {

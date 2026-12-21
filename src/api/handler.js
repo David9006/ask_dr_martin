@@ -24,6 +24,11 @@ export async function handleApi(request, env, options = {}) {
   if (!db) return fail(500, 'db_unbound', 'The D1 binding "DB" is not configured for this deployment.');
 
   try {
+    if (request.method === 'DELETE') {
+      const match = /^\/answers\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (match) return await deleteAnswer(request, db, match[1]);
+    }
+
     switch (route) {
       case 'POST /auth/register':
         return await register(request, db);
@@ -35,6 +40,8 @@ export async function handleApi(request, env, options = {}) {
         return await me(request, db);
       case 'GET /questions':
         return await listPublicQuestions(request, db);
+      case 'GET /questions/lookup':
+        return await lookupQuestion(request, db);
       case 'GET /answers':
         return await listAnswers(request, db);
       case 'POST /answers':
@@ -75,7 +82,7 @@ function preflightResponse() {
     headers: {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
       'Access-Control-Max-Age': '600'
     }
   });
@@ -215,8 +222,49 @@ function mapAnswer(row) {
   return { id: row.id, question: row.question, answer: row.answer, createdAt: row.created_at };
 }
 
+function mapPublicAnswer(row, viewerId) {
+  const mine = viewerId != null && Number(row.user_id) === Number(viewerId);
+  return {
+    id: row.id,
+    question: row.question,
+    answer: mine ? row.answer : stripGreeting(row.answer),
+    author: row.username,
+    mine,
+    createdAt: row.created_at
+  };
+}
+
 const FEED_DEFAULT = 50;
 const FEED_MAX = 100;
+
+// Two questions are duplicates when they differ only in punctuation, whitespace
+// or letter case ("Why run?!" and " why  RUN " both become "whyrun").
+function normalizeQuestionKey(text) {
+  return String(text || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+async function findDuplicateAnswer(db, question) {
+  const key = normalizeQuestionKey(question);
+  if (!key) return null;
+
+  const { results } = await db
+    .prepare('SELECT id, question FROM answers ORDER BY created_at DESC, id DESC')
+    .all();
+  const match = (results || []).find((row) => normalizeQuestionKey(row.question) === key);
+  if (!match) return null;
+
+  return db
+    .prepare(
+      `SELECT a.id, a.user_id, a.question, a.answer, a.created_at, u.username
+       FROM answers a JOIN users u ON u.id = a.user_id
+       WHERE a.id = ?`
+    )
+    .bind(match.id)
+    .first();
+}
 
 // Answers open with a greeting addressed to whoever asked ("Hi Jeremy,").
 // The public feed shows the author separately, so drop that line for every
@@ -252,24 +300,22 @@ async function listPublicQuestions(request, db) {
     db.prepare('SELECT count(*) AS total FROM answers').first()
   ]);
 
-  const questions = (results || []).map((row) => {
-    const mine = Boolean(user) && row.user_id === user.id;
-    return {
-      id: row.id,
-      question: row.question,
-      answer: mine ? row.answer : stripGreeting(row.answer),
-      author: row.username,
-      mine,
-      createdAt: row.created_at
-    };
-  });
-
   return json(200, {
-    questions,
+    questions: (results || []).map((row) => mapPublicAnswer(row, user ? user.id : null)),
     total: (count && count.total) || 0,
     limit,
     offset
   });
+}
+
+async function lookupQuestion(request, db) {
+  const url = new URL(request.url);
+  const question = String(url.searchParams.get('question') || '').trim();
+  if (!question) return fail(400, 'invalid_question', 'Type a question first.');
+
+  const user = await currentUser(request, db);
+  const row = await findDuplicateAnswer(db, question);
+  return json(200, { question: row ? mapPublicAnswer(row, user ? user.id : null) : null });
 }
 
 function clampInt(value, fallback, min, max) {
@@ -305,25 +351,65 @@ async function saveAnswer(request, db) {
     return fail(400, 'invalid_answer', `An answer needs 1 to ${MAX_ANSWER} characters.`);
   }
 
-  const now = new Date().toISOString();
-  const existing = await db
-    .prepare('SELECT id FROM answers WHERE user_id = ? AND lower(question) = lower(?)')
-    .bind(user.id, question)
-    .first();
-
-  if (existing) {
-    await db.prepare('UPDATE answers SET answer = ?, created_at = ? WHERE id = ?').bind(answer, now, existing.id).run();
-    const row = await db.prepare('SELECT id, question, answer, created_at FROM answers WHERE id = ?').bind(existing.id).first();
-    return json(200, { answer: { ...mapAnswer(row), updated: true } });
+  const duplicate = await findDuplicateAnswer(db, question);
+  if (duplicate) {
+    return json(200, {
+      answer: mapPublicAnswer(duplicate, user.id),
+      duplicate: true,
+      updated: false
+    });
   }
 
+  const now = new Date().toISOString();
   const id = `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  await db
-    .prepare('INSERT INTO answers (id, user_id, question, answer, created_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(id, user.id, question, answer, now)
-    .run();
-  const row = await db.prepare('SELECT id, question, answer, created_at FROM answers WHERE id = ?').bind(id).first();
-  return json(201, { answer: { ...mapAnswer(row), updated: false } });
+  try {
+    await db
+      .prepare('INSERT INTO answers (id, user_id, question, answer, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, user.id, question, answer, now)
+      .run();
+  } catch (err) {
+    // A concurrent request inserted the same question between the check and
+    // the insert (or the same user asked it again).
+    if (/UNIQUE/i.test(String(err && err.message))) {
+      const raced = await findDuplicateAnswer(db, question);
+      if (raced) {
+        return json(200, {
+          answer: mapPublicAnswer(raced, user.id),
+          duplicate: true,
+          updated: false
+        });
+      }
+    }
+    throw err;
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT a.id, a.user_id, a.question, a.answer, a.created_at, u.username
+       FROM answers a JOIN users u ON u.id = a.user_id
+       WHERE a.id = ?`
+    )
+    .bind(id)
+    .first();
+  return json(201, {
+    answer: mapPublicAnswer(row, user.id),
+    duplicate: false,
+    updated: false
+  });
+}
+
+async function deleteAnswer(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  const row = await db.prepare('SELECT id, user_id FROM answers WHERE id = ?').bind(id).first();
+  if (!row) return fail(404, 'answer_not_found', 'That question no longer exists.');
+  if (Number(row.user_id) !== Number(user.id)) {
+    return fail(403, 'forbidden', 'You can only delete your own questions.');
+  }
+
+  await db.prepare('DELETE FROM answers WHERE id = ? AND user_id = ?').bind(id, user.id).run();
+  return json(200, { ok: true, id });
 }
 
 /* --------------------------------------------------------------- settings */

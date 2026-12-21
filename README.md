@@ -44,10 +44,11 @@ npm start
 #### 提问与回答
 
 1. 在顶部横幅输入问题，点 `find`（或按回车），页面切到 **Q&A**。
-2. **没有配置 API key**：如果问题和内置归档问答匹配，直接显示归档回答；否则提示去 AI settings 配置。
-3. **已配置**：浏览器直接请求 `POST {baseUrl}/chat/completions`（OpenAI 兼容接口），携带 Dr. Martin 的 system prompt 和当前用户名（开场会变成 `Hi <用户名>,`）。等待时显示 “Dr. Martin is reading your question…”，45 秒超时。
-4. 出错时会区分：key 被拒绝（401/403）、endpoint 或模型不存在（404）、限流（429）、网络 / CORS 失败、超时、空回答；并提供「重试」「Open AI settings」「查看归档回答」等操作。
-5. 回答成功且已登录：自动存进账号（`POST /api/answers`）；未登录：只保存在当前浏览器的 `localStorage`（最多 20 条）。报错、取消以及仅命中归档的回答都不会保存。
+2. **重复的问题**：如果此前已经回答过相同问题（只忽略标点、空格和大小写差异）——无论来自其他用户、你自己、本机记录还是内置归档——会直接显示先前的回答，不会调用 AI，也不会把这次提问重复加入公开 Q&A 列表。
+3. **没有配置 API key**：如果问题和内置归档问答匹配，直接显示归档回答；否则提示去 AI settings 配置。
+4. **已配置**：浏览器直接请求 `POST {baseUrl}/chat/completions`（OpenAI 兼容接口），携带 Dr. Martin 的 system prompt 和当前用户名（开场会变成 `Hi <用户名>,`）。等待时显示 “Dr. Martin is reading your question…”，45 秒超时。
+5. 出错时会区分：key 被拒绝（401/403）、endpoint 或模型不存在（404）、限流（429）、网络 / CORS 失败、超时、空回答；并提供「重试」「Open AI settings」「查看归档回答」等操作。
+6. 回答成功且已登录：自动存进账号（`POST /api/answers`）；未登录：只保存在当前浏览器的 `localStorage`（最多 20 条）。报错、取消以及仅命中归档的回答都不会保存。
 
 **回答支持 Markdown 和 KaTeX 数学公式**（显示前会清洗，详见贡献者指南）：
 
@@ -64,6 +65,7 @@ npm start
 - 登录后顶栏显示 `Hi, 用户名` 和 `Log out`；会话保存在浏览器 `localStorage`，30 天过期。
 - 注册目前**不需要**邮箱验证码，也还没有找回密码流程。
 - 同一账号保存的回答会一直在 Q&A 里；换浏览器登录同一账号也能看到，自己的条目显示为 `You · 日期`。
+- **删除自己的问题**：打开自己保存的问题（Q&A 列表或首页 “Latest answer”），点 `Delete question`，在确认弹窗里确认即可。只有提问者本人能删除，删除后该问题会从公开 Q&A 中移除；内置归档不能删除。未登录时保存在本机的记录也可以删除，但只从当前浏览器移除。
 
 > **Q&A 是公开的**：`GET /api/questions` 汇总所有已登录用户被回答过的问题，任何访客（包括未登录）都能看到问题、回答和提问者的**用户名**。回答开头的 `Hi <名字>,` 只对提问者自己显示，别人看到的是去掉称呼后的正文。未登录用户的本机历史不会进入公共列表。如果不希望这些内容公开，可在 `src/api/handler.js` 中给 `/questions` 加鉴权或移除该路由。
 
@@ -195,8 +197,10 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | `POST /api/auth/logout` | 可选 | 删除当前会话，返回 `{ok:true}` |
 | `GET /api/auth/me` | 是 | `{user}`；令牌无效或过期返回 401 `invalid_session` |
 | `GET /api/questions` | 否（公开） | 所有用户被回答过的问题。`?limit=`（1–100，默认 50）`&offset=`（默认 0）。返回 `{questions:[{id,question,answer,author,mine,createdAt}], total, limit, offset}`；带令牌时 `mine` 标出本人条目，别人的回答会去掉开头的 `Hi <名字>,` 问候语 |
+| `GET /api/questions/lookup` | 否（公开） | `?question=...` 按归一化规则（忽略标点、空格和大小写）查找已存在的问题，返回 `{question: {id,question,answer,author,mine,createdAt} 或 null}` |
 | `GET /api/answers` | 是 | 当前用户自己的问答：`{answers:[{id,question,answer,createdAt}]}`（Q&A 页面现在用 `/api/questions`） |
-| `POST /api/answers` | 是 | `{question, answer}`（问题 3–500 字符、回答 1–8000 字符）；同一用户重复问题（忽略大小写）会更新而不是重复插入，返回 200/201 `{answer, updated}` |
+| `POST /api/answers` | 是 | `{question, answer}`（问题 3–500 字符、回答 1–8000 字符）。如果已有相同问题（忽略标点、空格和大小写），不会插入也不会更新，返回 200 `{answer, duplicate:true, updated:false}`；新插入返回 201 `{answer, duplicate:false, updated:false}`，`answer` 含 `author`/`mine` |
+| `DELETE /api/answers/:id` | 是 | 删除自己保存的问题：成功返回 200 `{ok:true, id}`；未登录 401、不是自己的问题 403 `forbidden`、不存在 404 `answer_not_found` |
 | `GET /api/settings` | 是 | `{settings: {baseUrl, model, apiKey} 或 null, encrypted: boolean}`；`apiKey` 为解密后的值（仅返回给本人） |
 | `POST /api/settings` | 是 | `{baseUrl, model, apiKey}`：baseUrl 为 http(s) 且 ≤300 字符、model ≤120、apiKey ≤400；按 `user_id` upsert 后返回 `{settings, encrypted}` |
 | `GET /api/health` | 否 | `{ok:true}` |
@@ -215,6 +219,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | `user_settings` | `user_id` (PK), `base_url`, `model`, `api_key`, `updated_at` | 每用户一行 AI 设置；`api_key` 为密文（见下） |
 
 `schema.sql` 改动后要重新应用：本地 `npm run db:init:local`，线上 `npm run db:init`。
+问题重复判断在应用层完成：`normalizeQuestionKey()` 优先用 Unicode 归一化，去掉标点、空白并忽略大小写后比较（不需要改表结构）。
 
 **设置加密**（`src/api/crypto.js`）：`SETTINGS_KEY` 经 SHA-256 得到 AES-256-GCM 密钥；每次写入使用随机 12 字节 IV，格式为 `enc.v1.<iv-b64url>.<ciphertext-b64url>`。
 
@@ -248,6 +253,8 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 4. 占位符用 `katex.renderToString` 还原（`throwOnError: false`，`trust: false`，错误公式显示为错误文本而不是让页面崩溃）；
 5. DOM 后处理：把最后一个 `Dr. Martin` 段落标为 `.answer-signature`，把正文中的 “click here” 和 `#guidelines` 链接接到 guidelines 弹窗；
 6. 首页 “Latest answer” 预览用 `ADM.markdown.toPlainText()` 去掉格式后截断。
+
+**重复问题与删除**：`app.js` 的 `normalizeQuestionKey()` 先检查内置归档、本机历史和已加载的 `feed.items`，未命中再调用 `ADM.auth.findQuestion()`（公开的 `GET /api/questions/lookup`）；命中就显示旧回答并跳过 AI 调用与保存。`POST /api/answers` 在服务端也会用同样的归一化规则拦截跨用户或并发的重复。删除通过详情页的 `Delete question` → `#delete-modal` 确认后调用 `DELETE /api/answers/:id`；未登录的本机历史条目直接改 `localStorage`。
 
 **修改 prompt / 风格**：在 `public/js/ai.js` 顶部的 `SYSTEM_PROMPT`。`systemPromptFor(readerName)` 会在登录时追加 `Hi <用户名>,` 指示；请求参数为 `temperature: 0.7`，前端 45 秒超时。修改 prompt 时请保留急症安全阀，并确认回答仍能被 Markdown 渲染。
 
@@ -378,10 +385,11 @@ You can browse every tab and read the archived answer without an account. Asking
 #### Asking questions
 
 1. Type a question in the hero box and press `find` (or Enter). The page switches to **Q&A**.
-2. **No API key configured**: if the question matches the built-in archive entry, its answer is shown; otherwise you are asked to configure AI settings.
-3. **Key configured**: the browser calls `POST {baseUrl}/chat/completions` (OpenAI-compatible) directly with Dr. Martin's system prompt and the signed-in username (so the reply opens with `Hi <username>,`). While waiting it shows “Dr. Martin is reading your question…”, with a 45-second timeout.
-4. Errors are distinguished: rejected key (401/403), missing endpoint or model (404), rate limit (429), network/CORS failure, timeout and empty answer, with actions such as retry, open AI settings or show the archived answer.
-5. On success, a signed-in user's question and answer are saved to the account (`POST /api/answers`); signed-out visitors keep up to 20 entries in this browser's `localStorage`. Errors, cancellations and archive-only hits are not saved.
+2. **Duplicate questions**: if the same question has been answered before (ignoring punctuation, whitespace and letter case only) — by another reader, by you, in this browser's history or in the built-in archive — the earlier answer is shown immediately. No AI call is made and the question is not added to the shared Q&A list again.
+3. **No API key configured**: if the question matches the built-in archive entry, its answer is shown; otherwise you are asked to configure AI settings.
+4. **Key configured**: the browser calls `POST {baseUrl}/chat/completions` (OpenAI-compatible) directly with Dr. Martin's system prompt and the signed-in username (so the reply opens with `Hi <username>,`). While waiting it shows “Dr. Martin is reading your question…”, with a 45-second timeout.
+5. Errors are distinguished: rejected key (401/403), missing endpoint or model (404), rate limit (429), network/CORS failure, timeout and empty answer, with actions such as retry, open AI settings or show the archived answer.
+6. On success, a signed-in user's question and answer are saved to the account (`POST /api/answers`); signed-out visitors keep up to 20 entries in this browser's `localStorage`. Errors, cancellations and archive-only hits are not saved.
 
 **Answers support Markdown and KaTeX math** (sanitized before display; see the contributor guide for details):
 
@@ -398,6 +406,7 @@ You can browse every tab and read the archived answer without an account. Asking
 - When signed in the header shows `Hi, username` and `Log out`; the session lives in browser `localStorage` and expires after 30 days.
 - Sign-up currently needs **no email verification code**, and there is no password-reset flow yet.
 - Answers saved to an account stay in Q&A across browsers; your own entries are labelled `You · date`.
+- **Deleting your own questions**: open one of your saved questions (from the Q&A list or the home “Latest answer” card), press `Delete question` and confirm in the dialog. Only the asker can delete it, and the question disappears from the shared Q&A; built-in archive entries cannot be deleted. Signed-out local history entries can be deleted too, but only from this browser.
 
 > **Q&A is public**: `GET /api/questions` collects answered questions from all signed-in users, so any visitor (including signed-out ones) can see the question, answer and the asker's **username**. The opening `Hi <name>,` line is hidden from everyone except the asker. Signed-out local history never enters the public list. If you do not want this, add authentication to `/questions` in `src/api/handler.js` or remove the route.
 
@@ -529,8 +538,10 @@ Authenticated endpoints take `Authorization: Bearer <token>`. Request bodies are
 | `POST /api/auth/logout` | optional | Deletes the current session; returns `{ok:true}` |
 | `GET /api/auth/me` | yes | `{user}`; invalid or expired token returns 401 `invalid_session` |
 | `GET /api/questions` | no (public) | All users' answered questions. `?limit=` (1–100, default 50) and `&offset=` (default 0). Returns `{questions:[{id,question,answer,author,mine,createdAt}], total, limit, offset}`; with a token, `mine` marks the caller's own rows and other people's answers have the opening `Hi <name>,` removed |
+| `GET /api/questions/lookup` | no (public) | `?question=...` looks up an answered question using the normalised key (punctuation, whitespace and case ignored); returns `{question: {id,question,answer,author,mine,createdAt} or null}` |
 | `GET /api/answers` | yes | The caller's own answers: `{answers:[{id,question,answer,createdAt}]}` (the Q&A UI now uses `/api/questions`) |
-| `POST /api/answers` | yes | `{question, answer}` (question 3–500 chars, answer 1–8000 chars); repeating a question for the same user (case-insensitive) updates it instead of duplicating, returning 200/201 `{answer, updated}` |
+| `POST /api/answers` | yes | `{question, answer}` (question 3–500 chars, answer 1–8000 chars). If an equivalent question exists (punctuation, whitespace and case ignored) nothing is inserted or updated: returns 200 `{answer, duplicate:true, updated:false}`; a new row returns 201 `{answer, duplicate:false, updated:false}` with `author`/`mine` on `answer` |
+| `DELETE /api/answers/:id` | yes | Deletes one of the caller's own questions: 200 `{ok:true, id}`; 401 when signed out, 403 `forbidden` for someone else's question, 404 `answer_not_found` when missing |
 | `GET /api/settings` | yes | `{settings: {baseUrl, model, apiKey} or null, encrypted: boolean}`; `apiKey` is decrypted and returned only to the owner |
 | `POST /api/settings` | yes | `{baseUrl, model, apiKey}`: http(s) base URL ≤300 chars, model ≤120, api key ≤400; upserts by `user_id` and returns `{settings, encrypted}` |
 | `GET /api/health` | no | `{ok:true}` |
@@ -549,6 +560,7 @@ Everything in `schema.sql` uses `CREATE TABLE IF NOT EXISTS`, so re-applying it 
 | `user_settings` | `user_id` (PK), `base_url`, `model`, `api_key`, `updated_at` | One row of AI settings per user; `api_key` is ciphertext (see below) |
 
 After changing `schema.sql`, re-apply it: locally `npm run db:init:local`, remotely `npm run db:init`.
+Duplicate detection happens in application code: `normalizeQuestionKey()` applies Unicode normalisation, strips punctuation and whitespace and lowercases before comparing (no schema change needed).
 
 **Settings encryption** (`src/api/crypto.js`): `SETTINGS_KEY` is hashed with SHA-256 to an AES-256-GCM key; each write uses a fresh 12-byte IV and stores `enc.v1.<iv-b64url>.<ciphertext-b64url>`.
 
@@ -582,6 +594,8 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 4. Restore placeholders with `katex.renderToString` (`throwOnError: false`, `trust: false`), so broken formulas render as error text instead of crashing.
 5. DOM post-processing marks the final `Dr. Martin` paragraph as `.answer-signature` and wires “click here” and `#guidelines` links to the guidelines modal.
 6. The home “Latest answer” preview runs `ADM.markdown.toPlainText()` before truncating.
+
+**Duplicates and deletion**: `normalizeQuestionKey()` in `app.js` checks the built-in archive, local history and the loaded `feed.items` first, then `ADM.auth.findQuestion()` (the public `GET /api/questions/lookup`); a hit shows the old answer and skips both the AI call and saving. `POST /api/answers` enforces the same normalisation server-side against cross-user or concurrent duplicates. Deleting goes through `Delete question` → `#delete-modal` → `DELETE /api/answers/:id`; signed-out local history entries are removed from `localStorage` directly.
 
 **Changing the prompt / voice**: edit `SYSTEM_PROMPT` at the top of `public/js/ai.js`. `systemPromptFor(readerName)` appends the `Hi <username>,` instruction when signed in; requests use `temperature: 0.7` with a 45-second client timeout. Keep the urgent-symptom safety valve and verify answers still render as Markdown.
 

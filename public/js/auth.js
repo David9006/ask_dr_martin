@@ -146,11 +146,26 @@
     });
   }
 
+  function findQuestion(question) {
+    return request('/api/questions/lookup?question=' + encodeURIComponent(question))
+      .then(function (payload) {
+        return payload.question || null;
+      });
+  }
+
   function saveAnswer(question, answer) {
     return request('/api/answers', { method: 'POST', body: { question: question, answer: answer } })
       .then(function (payload) {
-        return payload.answer;
+        return {
+          answer: payload.answer || null,
+          duplicate: Boolean(payload.duplicate),
+          updated: Boolean(payload.updated)
+        };
       });
+  }
+
+  function deleteAnswer(id) {
+    return request('/api/answers/' + encodeURIComponent(id), { method: 'DELETE' });
   }
 
   function getSettings() {
@@ -183,7 +198,9 @@
     logout: logout,
     restore: restore,
     listQuestions: listQuestions,
+    findQuestion: findQuestion,
     saveAnswer: saveAnswer,
+    deleteAnswer: deleteAnswer,
     getSettings: getSettings,
     saveSettings: saveSettings
   };

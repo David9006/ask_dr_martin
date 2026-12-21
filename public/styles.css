@@ -859,6 +859,33 @@ main {
   background: #f1f9fd;
 }
 
+.btn.danger {
+  border-color: #ad3428;
+  background: #c0392b;
+  color: #fff;
+}
+
+.btn.danger:hover {
+  background: #a93226;
+}
+
+.btn.danger:disabled {
+  border-color: #d7b3b3;
+  background: #e3b8b8;
+  cursor: default;
+}
+
+.btn.ghost.danger {
+  border-color: #e3c2c2;
+  background: #fff;
+  color: #a33d3d;
+}
+
+.btn.ghost.danger:hover {
+  border-color: #d99e9e;
+  background: #fdf2f2;
+}
+
 /* ================================= Q&A ================================= */
 
 .qa-views {
@@ -1141,6 +1168,12 @@ main {
   color: #8ba0ac;
 }
 
+.answer-foot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .answer-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1323,6 +1356,21 @@ main {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 10px;
+}
+
+.delete-target {
+  margin: -6px 0 18px;
+  padding: 8px 11px;
+  border-left: 3px solid #e2b6b6;
+  border-radius: 4px;
+  background: #fbf5f5;
+  color: #4b3b3b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.delete-target[hidden] {
+  display: none;
 }
 
 .guidelines-body {

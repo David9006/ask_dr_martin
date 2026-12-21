@@ -92,7 +92,7 @@ const server = http.createServer(async (req, res) => {
       const request = new Request(url, {
         method: req.method,
         headers: req.headers,
-        body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks)
+        body: ['GET', 'HEAD', 'DELETE'].includes(req.method) ? undefined : Buffer.concat(chunks)
       });
 
       const result = await toResponse(request, req.socket.remoteAddress || '');
