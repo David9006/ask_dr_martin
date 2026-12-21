@@ -49,6 +49,10 @@ export async function handleApi(request, env, options = {}) {
       const match = /^\/answers\/([A-Za-z0-9_-]+)$/.exec(path);
       if (match) return await deleteAnswer(request, db, match[1]);
     }
+    if (request.method === 'POST') {
+      const match = /^\/answers\/([A-Za-z0-9_-]+)\/guidelines$/.exec(path);
+      if (match) return await saveAnswerGuidelines(request, db, match[1]);
+    }
 
     switch (route) {
       case 'POST /auth/register':
@@ -498,6 +502,55 @@ async function saveAnswer(request, db) {
     duplicate: false,
     updated: false
   });
+}
+
+async function saveAnswerGuidelines(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  const body = await readJson(request);
+  const guidelinesJson = serializeGuidelines(body.guidelines);
+  if (!guidelinesJson) {
+    return fail(400, 'invalid_guidelines', 'Guidelines are missing or invalid.');
+  }
+
+  await ensureAnswerGuidelinesTable(db);
+  const answer = await db.prepare('SELECT id FROM answers WHERE id = ?').bind(id).first();
+  if (!answer) return fail(404, 'answer_not_found', 'That question no longer exists.');
+
+  let updated = false;
+  const existing = await db
+    .prepare('SELECT answer_id FROM answer_guidelines WHERE answer_id = ?')
+    .bind(id)
+    .first();
+  if (!existing) {
+    try {
+      await db
+        .prepare('INSERT INTO answer_guidelines (answer_id, content, created_at) VALUES (?, ?, ?)')
+        .bind(id, guidelinesJson, new Date().toISOString())
+        .run();
+      updated = true;
+    } catch (err) {
+      const message = String(err && err.message);
+      if (/FOREIGN KEY/i.test(message)) {
+        return fail(404, 'answer_not_found', 'That question no longer exists.');
+      }
+      if (!/UNIQUE|PRIMARY KEY/i.test(message)) throw err;
+    }
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT a.id, a.user_id, a.question, a.answer, a.created_at, u.username, g.content AS guidelines
+       FROM answers a
+       JOIN users u ON u.id = a.user_id
+       LEFT JOIN answer_guidelines g ON g.answer_id = a.id
+       WHERE a.id = ?`
+    )
+    .bind(id)
+    .first();
+  if (!row) return fail(404, 'answer_not_found', 'That question no longer exists.');
+  return json(200, { answer: mapPublicAnswer(row, user.id), updated });
 }
 
 async function deleteAnswer(request, db, id) {

@@ -55,7 +55,7 @@ npm start
 - Markdown：标题、粗体/斜体、列表、表格、引用、行内代码/代码块、链接等。
 - 数学公式：`$...$`、`$$...$$`、`\(...\)`、`\[...\]`；mhchem 扩展支持 `$\ce{H2O}$`、`$$\ce{2H2 + O2 -> 2H2O}$$`，也支持不带 `$` 的 `\ce{...}` / `\pu{...}`。
 - 结尾的 `Dr. Martin` 显示为斜体；正文里的 “click here” 会变成打开**该回答专属 guidelines 弹窗**的链接。
-- 每篇 AI 回答都会附带自己的 guidelines（AI 在回答末尾的机器可读块中一并生成，与回答一起保存）：有标题和 3–4 组要点，内容与当前问题和回答相关；不同回答点开的弹窗内容不同，其他读者在公开 Q&A 里打开同一回答看到的也是同一份 guidelines。旧回答没有 guidelines 时，配置了 AI 会在点击 “click here” 时把当前问题 + 回答发给 AI 补一个 turn 生成；未配置 AI 则回退到内置的 Running guidelines。
+- 每篇 AI 回答都会附带自己的 guidelines（AI 在回答末尾的机器可读块中一并生成，与回答一起保存）：有标题和 3–4 组要点，内容与当前问题和回答相关；不同回答点开的弹窗内容不同，其他读者在公开 Q&A 里打开同一回答看到的也是同一份 guidelines。旧回答没有 guidelines 时，配置了 AI 会在点击 “click here” 时把当前问题 + 回答发给 AI 补一个 turn 生成，并把结果存回该回答：登录状态下通过 `POST /api/answers/:id/guidelines` 写入服务器（之后所有读者看到同一份），未登录的本机历史写回 `localStorage`，未登录查看共享回答时缓存在本机浏览器；未配置 AI 则回退到内置的 Running guidelines。
 
 **回答风格**：Dr. Martin 的 system prompt 模仿课本里的回信——温暖、笃定、内容宽泛（“有用又没用”），反复出现 blood flow 的说法，爱用排比句和貌似精确的泛泛数字，固定以 “click here. I hope this will help!” 和 `Best Regards,` / `Dr. Martin` 结尾。prompt 里还留了一条安全阀：描述胸痛、晕厥、大出血、自伤念头等急症时，会补一句让对方当天就医。
 
@@ -141,7 +141,7 @@ src/api/                       可在 Workers 与 Node 间共享的 ES 模块
 server/                        本地开发用（不部署）
   dev.mjs                      静态文件服务 + 调同一个 handler
   d1-node.mjs                  node:sqlite → D1 prepare/bind 适配
-schema.sql                     users / sessions / answers / user_settings / answer_guidelines / answer_guidelines
+schema.sql                     users / sessions / answers / user_settings / answer_guidelines
 wrangler.toml                  Pages 项目配置与 D1 绑定
 package.json                   npm scripts（无 dependencies）
 README.md                      本文件
@@ -201,6 +201,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | `GET /api/questions/lookup` | 否（公开） | `?question=...` 按归一化规则（忽略标点、空格和大小写）查找已存在的问题，返回 `{question: {id,question,answer,author,mine,guidelines,createdAt} 或 null}` |
 | `GET /api/answers` | 是 | 当前用户自己的问答：`{answers:[{id,question,answer,guidelines,createdAt}]}`（Q&A 页面现在用 `/api/questions`） |
 | `POST /api/answers` | 是 | `{question, answer, guidelines?}`（问题 3–500 字符、回答 1–8000 字符；`guidelines` 是可选对象 `{title, sections:[{title, items:[string]}]}`）。如果已有相同问题（忽略标点、空格和大小写），不会插入也不会更新，返回 200 `{answer, duplicate:true, updated:false}`；新插入返回 201 `{answer, duplicate:false, updated:false}`，`answer` 含 `author`/`mine`/`guidelines` |
+| `POST /api/answers/:id/guidelines` | 是 | 为缺少 guidelines 的已有回答补存 guidelines：`{guidelines:{title, sections:[{title, items:[string]}]}}`。任意已登录用户可填，但只在该回答尚无 guidelines 时写入（已有则原样返回、不覆盖）；返回 200 `{answer, updated}`，`updated` 表示本次是否写入；未登录 401、回答不存在 404 `answer_not_found`、空/非法 guidelines 400 `invalid_guidelines` |
 | `DELETE /api/answers/:id` | 是 | 删除自己保存的问题：成功返回 200 `{ok:true, id}`；未登录 401、不是自己的问题 403 `forbidden`、不存在 404 `answer_not_found` |
 | `GET /api/settings` | 是 | `{settings: {baseUrl, model, apiKey} 或 null, encrypted: boolean}`；`apiKey` 为解密后的值（仅返回给本人） |
 | `POST /api/settings` | 是 | `{baseUrl, model, apiKey}`：baseUrl 为 http(s) 且 ≤300 字符、model ≤120、apiKey ≤400；按 `user_id` upsert 后返回 `{settings, encrypted}` |
@@ -256,7 +257,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 5. DOM 后处理：把最后一个 `Dr. Martin` 段落标为 `.answer-signature`，把正文中的 “click here” 和 `#guidelines` 链接接到 guidelines 弹窗；
 6. 首页 “Latest answer” 预览用 `ADM.markdown.toPlainText()` 去掉格式后截断。
 
-**每条回答的 guidelines**：`SYSTEM_PROMPT` 第 12 步要求模型在 `Dr. Martin` 署名后输出 `<<<GUIDELINES>>> ... <<<END GUIDELINES>>>` 的 JSON 块；`ai.js` 的 `parseAnswerWithGuidelines()` 把答案和 guidelines 拆开，如果首轮没有有效块，`ask()` 会调用 `generateGuidelines()` 把当前问题和回答作为上下文发第二个 turn（使用 `GUIDELINES_SYSTEM_PROMPT`）补生成。`ADM.normalizeGuidelines()`（`js/data.js`）统一裁剪校验 `{title, sections:[{title, items}]}`；`POST /api/answers` 把 guidelines 存进 `answer_guidelines`，公开列表/详情按回答返回。`app.js` 的 `openGuidelinesModal()` 渲染当前回答的 guidelines；旧回答缺失时会按需调用 `generateGuidelines()`（未配置 AI 时回退到内置 `ADM.guidelines`，内置归档问题自带 Running guidelines）。
+**每条回答的 guidelines**：`SYSTEM_PROMPT` 第 12 步要求模型在 `Dr. Martin` 署名后输出 `<<<GUIDELINES>>> ... <<<END GUIDELINES>>>` 的 JSON 块；`ai.js` 的 `parseAnswerWithGuidelines()` 把答案和 guidelines 拆开，如果首轮没有有效块，`ask()` 会调用 `generateGuidelines()` 把当前问题和回答作为上下文发第二个 turn（使用 `GUIDELINES_SYSTEM_PROMPT`）补生成。`ADM.normalizeGuidelines()`（`js/data.js`）统一裁剪校验 `{title, sections:[{title, items}]}`；`POST /api/answers` 把 guidelines 存进 `answer_guidelines`，公开列表/详情按回答返回。`app.js` 的 `openGuidelinesModal()` 渲染当前回答的 guidelines；旧回答缺失时会按需调用 `generateGuidelines()`，生成后由 `persistGeneratedGuidelines()` 存回：登录用户调用 `POST /api/answers/:id/guidelines` 写入 D1，本机历史更新 `localStorage` 的 `adm.qa.history` 条目，未登录查看共享回答时缓存在 `adm.qa.guidelines`（并更新内存 feed）；未配置 AI 时回退到内置 `ADM.guidelines`，内置归档问题自带 Running guidelines。
 
 **重复问题与删除**：`app.js` 的 `normalizeQuestionKey()` 先检查内置归档、本机历史和已加载的 `feed.items`，未命中再调用 `ADM.auth.findQuestion()`（公开的 `GET /api/questions/lookup`）；命中就显示旧回答并跳过 AI 调用与保存。`POST /api/answers` 在服务端也会用同样的归一化规则拦截跨用户或并发的重复。删除通过详情页的 `Delete question` → `#delete-modal` 确认后调用 `DELETE /api/answers/:id`；未登录的本机历史条目直接改 `localStorage`。
 
@@ -351,7 +352,6 @@ npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
 - 登录限流是每个 Worker isolate 内存里的计数，不是全局精确限流。
 - 会话令牌和未登录时的 AI key 存在浏览器 `localStorage`；登录后 AI key 由服务器保管并以加密形式存 D1（未配置 `SETTINGS_KEY` 时为明文），浏览器需要拿到解密后的 key 直连服务商。
 - 俱乐部 “加入” 是演示交互，不会写入服务器。
-- 旧回答没有随附 guidelines 时，点击 “click here” 触发的补生成只缓存在当前页面内存，不会写回服务器或 `localStorage`；刷新或换设备后会重新生成。
 - 没有自动化测试，只有手工验证流程。
 
 ---
@@ -403,7 +403,7 @@ You can browse every tab and read the archived answer without an account. Asking
 - Markdown: headings, bold/italic, lists, tables, block quotes, inline code/code blocks, links.
 - Math: `$...$`, `$$...$$`, `\(...\)`, `\[...\]`; the mhchem extension supports `$\ce{H2O}$`, `$$\ce{2H2 + O2 -> 2H2O}$$`, and bare `\ce{...}` / `\pu{...}` without dollar signs.
 - The trailing `Dr. Martin` is shown in italics; “click here” in the body opens the guidelines modal **for that answer**.
-- Every AI answer carries its own guidelines (generated together with the answer in a machine-readable block and saved with it): a title plus 3–4 sections, specific to the question and answer, so different answers open different content. Other readers opening the same shared answer see the same guidelines. Older answers without guidelines ask the AI for a follow-up turn using the current question + answer when “click here” is clicked (when AI is configured); without AI, they fall back to the built-in Running guidelines.
+- Every AI answer carries its own guidelines (generated together with the answer in a machine-readable block and saved with it): a title plus 3–4 sections, specific to the question and answer, so different answers open different content. Other readers opening the same shared answer see the same guidelines. Older answers without guidelines ask the AI for a follow-up turn using the current question + answer when “click here” is clicked (when AI is configured), then save the result back to the answer: signed-in users persist it to the server via `POST /api/answers/:id/guidelines` (all readers then see the same content), signed-out local history stores it in `localStorage`, and signed-out shared answers cache it in this browser; without AI, they fall back to the built-in Running guidelines.
 
 **Voice**: Dr. Martin's system prompt mirrors the textbook reply — warm, confident and deliberately vague (“useful yet useless”), with repeated blood-flow phrases, parallel `It will…` clauses, oddly specific but generic numbers, and the fixed “click here. I hope this will help!” / `Best Regards,` / `Dr. Martin` ending. A safety valve tells readers with urgent symptoms (chest pain, fainting, heavy bleeding, suicidal thoughts) to see a doctor today.
 
@@ -489,7 +489,7 @@ src/api/                       ES modules shared by Workers and Node
 server/                        local development only (not deployed)
   dev.mjs                      static file server + the same handler
   d1-node.mjs                  node:sqlite → D1 prepare/bind adapter
-schema.sql                     users / sessions / answers / user_settings
+schema.sql                     users / sessions / answers / user_settings / answer_guidelines
 wrangler.toml                  Pages project config and D1 binding
 package.json                   npm scripts (no dependencies)
 README.md                      this file
@@ -549,6 +549,7 @@ Authenticated endpoints take `Authorization: Bearer <token>`. Request bodies are
 | `GET /api/questions/lookup` | no (public) | `?question=...` looks up an answered question using the normalised key (punctuation, whitespace and case ignored); returns `{question: {id,question,answer,author,mine,guidelines,createdAt} or null}` |
 | `GET /api/answers` | yes | The caller's own answers: `{answers:[{id,question,answer,guidelines,createdAt}]}` (the Q&A UI now uses `/api/questions`) |
 | `POST /api/answers` | yes | `{question, answer, guidelines?}` (question 3–500 chars, answer 1–8000 chars; `guidelines` is an optional `{title, sections:[{title, items:[string]}]}` object). If an equivalent question exists (punctuation, whitespace and case ignored) nothing is inserted or updated: returns 200 `{answer, duplicate:true, updated:false}`; a new row returns 201 `{answer, duplicate:false, updated:false}` with `author`/`mine`/`guidelines` on `answer` |
+| `POST /api/answers/:id/guidelines` | yes | Backfills guidelines for an existing answer that lacks them: `{guidelines:{title, sections:[{title, items:[string]}]}}`. Any signed-in user may fill a missing set, but existing guidelines are returned untouched and never overwritten; returns 200 `{answer, updated}` where `updated` says whether this call inserted them; 401 when signed out, 404 `answer_not_found` for unknown answers, 400 `invalid_guidelines` for empty/invalid input |
 | `DELETE /api/answers/:id` | yes | Deletes one of the caller's own questions: 200 `{ok:true, id}`; 401 when signed out, 403 `forbidden` for someone else's question, 404 `answer_not_found` when missing |
 | `GET /api/settings` | yes | `{settings: {baseUrl, model, apiKey} or null, encrypted: boolean}`; `apiKey` is decrypted and returned only to the owner |
 | `POST /api/settings` | yes | `{baseUrl, model, apiKey}`: http(s) base URL ≤300 chars, model ≤120, api key ≤400; upserts by `user_id` and returns `{settings, encrypted}` |
@@ -604,7 +605,7 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 5. DOM post-processing marks the final `Dr. Martin` paragraph as `.answer-signature` and wires “click here” and `#guidelines` links to the guidelines modal.
 6. The home “Latest answer” preview runs `ADM.markdown.toPlainText()` before truncating.
 
-**Per-answer guidelines**: step 12 of `SYSTEM_PROMPT` asks the model to append a JSON block after the `Dr. Martin` signature between `<<<GUIDELINES>>>` and `<<<END GUIDELINES>>>`; `parseAnswerWithGuidelines()` in `ai.js` splits answer and guidelines (and `generateGuidelines()` sends a follow-up turn with the current question + answer using `GUIDELINES_SYSTEM_PROMPT` when the first reply had no valid block). `ADM.normalizeGuidelines()` (`js/data.js`) trims and validates `{title, sections:[{title, items}]}`; `POST /api/answers` stores guidelines in `answer_guidelines` and the public feed/answers return them per row. `openGuidelinesModal()` in `app.js` renders the current answer's guidelines; legacy answers lacking them generate on demand (with AI configured) or fall back to the built-in `ADM.guidelines`; the built-in archive carries the Running guidelines.
+**Per-answer guidelines**: step 12 of `SYSTEM_PROMPT` asks the model to append a JSON block after the `Dr. Martin` signature between `<<<GUIDELINES>>>` and `<<<END GUIDELINES>>>`; `parseAnswerWithGuidelines()` in `ai.js` splits answer and guidelines (and `generateGuidelines()` sends a follow-up turn with the current question + answer using `GUIDELINES_SYSTEM_PROMPT` when the first reply had no valid block). `ADM.normalizeGuidelines()` (`js/data.js`) trims and validates `{title, sections:[{title, items}]}`; `POST /api/answers` stores guidelines in `answer_guidelines` and the public feed/answers return them per row. `openGuidelinesModal()` in `app.js` renders the current answer's guidelines; legacy answers lacking them generate on demand, then `persistGeneratedGuidelines()` saves the result back: signed-in users call `POST /api/answers/:id/guidelines` (D1), local history updates its `adm.qa.history` entry in `localStorage`, and signed-out views of shared answers cache under `adm.qa.guidelines` (plus the in-memory feed); without AI they fall back to the built-in `ADM.guidelines`; the built-in archive carries the Running guidelines.
 
 **Duplicates and deletion**: `normalizeQuestionKey()` in `app.js` checks the built-in archive, local history and the loaded `feed.items` first, then `ADM.auth.findQuestion()` (the public `GET /api/questions/lookup`); a hit shows the old answer and skips both the AI call and saving. `POST /api/answers` enforces the same normalisation server-side against cross-user or concurrent duplicates. Deleting goes through `Delete question` → `#delete-modal` → `DELETE /api/answers/:id`; signed-out local history entries are removed from `localStorage` directly.
 
@@ -699,5 +700,4 @@ Other notes:
 - Login throttling is an in-memory counter per Worker isolate, not a precise global rate limit.
 - Session tokens and signed-out AI keys live in `localStorage`; signed-in AI keys are held by the server in encrypted form in D1 (plaintext without `SETTINGS_KEY`), and the browser receives the decrypted key to call the provider directly.
 - Club “Join” is a demo interaction and is not persisted server-side.
-- For legacy answers without guidelines, the on-demand generation triggered by “click here” is cached only in page memory and is not written back to the server or `localStorage`; it is regenerated after a reload or on another device.
 - No automated tests; verification is a manual checklist.

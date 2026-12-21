@@ -5,9 +5,11 @@
   var ai = ADM.ai;
 
   var STORAGE = {
-    history: 'adm.qa.history'
+    history: 'adm.qa.history',
+    guidelines: 'adm.qa.guidelines'
   };
   var MAX_HISTORY = 20;
+  var MAX_CACHED_GUIDELINES = 50;
   var TAB_NAMES = ['home', 'clubs', 'news', 'services', 'qa'];
 
   function $(selector, root) {
@@ -471,6 +473,39 @@
     return ADM.normalizeGuidelines ? ADM.normalizeGuidelines(raw) : null;
   }
 
+  function readGuidelinesCache() {
+    var cached = readJSON(STORAGE.guidelines, {});
+    return cached && typeof cached === 'object' && !Array.isArray(cached) ? cached : {};
+  }
+
+  function cachedGuidelinesFor(id) {
+    if (!id) return null;
+    return normalizeGuidelines(readGuidelinesCache()[id]);
+  }
+
+  function cacheGuidelinesFor(id, guidelines) {
+    var normalized = normalizeGuidelines(guidelines);
+    if (!id || !normalized) return null;
+    var cached = readGuidelinesCache();
+    delete cached[id];
+    cached[id] = normalized;
+    var ids = Object.keys(cached);
+    while (ids.length > MAX_CACHED_GUIDELINES) {
+      delete cached[ids.shift()];
+    }
+    writeJSON(STORAGE.guidelines, cached);
+    return normalized;
+  }
+
+  function uncacheGuidelinesFor(id) {
+    if (!id) return;
+    var cached = readGuidelinesCache();
+    if (Object.prototype.hasOwnProperty.call(cached, id)) {
+      delete cached[id];
+      writeJSON(STORAGE.guidelines, cached);
+    }
+  }
+
   function renderGuidelines(guidelines) {
     var normalized = normalizeGuidelines(guidelines);
     if (guidelinesTitle) {
@@ -698,6 +733,7 @@
   var confirmDeleteButton = $('#confirm-delete');
   var pendingDelete = null;
   var currentAnswerId = null;
+  var currentAnswerLocalOnly = false;
   var currentAnswerQuestion = '';
 
   function scrollToQAPanel() {
@@ -792,8 +828,10 @@
   function showAnswer(opts) {
     currentAnswerText = opts.text;
     currentAnswerGuidelines = normalizeGuidelines(opts.guidelines);
+    if (!currentAnswerGuidelines && opts.id) currentAnswerGuidelines = cachedGuidelinesFor(opts.id);
     guidelinesRun += 1;
     currentAnswerId = opts.id || null;
+    currentAnswerLocalOnly = Boolean(opts.localOnly);
     currentAnswerQuestion = opts.question || '';
     var canDelete = Boolean(opts.canDelete && currentAnswerId);
     showQAAnswer();
@@ -833,6 +871,7 @@
   function ensureDeleteAction(answerId, questionText, localOnly) {
     if (!answerId || !answerBody) return;
     currentAnswerId = answerId;
+    currentAnswerLocalOnly = Boolean(localOnly);
     var actions = answerBody.querySelector('.answer-foot-actions');
     if (!actions || actions.querySelector('#delete-answer')) return;
     var button = document.createElement('button');
@@ -846,6 +885,57 @@
     actions.insertBefore(button, actions.firstChild);
   }
 
+  function saveHistoryGuidelines(id, guidelines) {
+    if (!id) return null;
+    var normalized = normalizeGuidelines(guidelines);
+    if (!normalized) return null;
+    var found = false;
+    history.forEach(function (entry) {
+      if (entry.id === id) {
+        entry.guidelines = normalized;
+        found = true;
+      }
+    });
+    if (found) writeJSON(STORAGE.history, history);
+    return found ? normalized : null;
+  }
+
+  function cacheFeedGuidelines(id, guidelines) {
+    var normalized = normalizeGuidelines(guidelines);
+    if (!id || !normalized) return;
+    if (feed && Array.isArray(feed.items)) {
+      feed.items.forEach(function (item) {
+        if (item.id === id) item.guidelines = normalized;
+      });
+    }
+  }
+
+  function persistGeneratedGuidelines(id, localOnly, guidelines) {
+    var normalized = normalizeGuidelines(guidelines);
+    if (!normalized) return Promise.resolve(null);
+
+    if (localOnly || (id && String(id).indexOf('h-') === 0)) {
+      return Promise.resolve(saveHistoryGuidelines(id, normalized) || normalized);
+    }
+    if (!id) return Promise.resolve(normalized);
+
+    if (!ADM.auth.getUser()) {
+      return Promise.resolve(cacheGuidelinesFor(id, normalized));
+    }
+
+    return ADM.auth.saveGuidelines(id, normalized).then(function (saved) {
+      var stored = saved && saved.answer ? normalizeGuidelines(saved.answer.guidelines) : null;
+      if (!stored) stored = normalized;
+      cacheFeedGuidelines(id, stored);
+      uncacheGuidelinesFor(id);
+      return stored;
+    }).catch(function () {
+      cacheGuidelinesFor(id, normalized);
+      toast('Guidelines were generated but could not be saved to the shared answer.', 'error');
+      return normalized;
+    });
+  }
+
   function openGuidelinesModal() {
     if (currentAnswerGuidelines || !currentAnswerQuestion || !currentAnswerText) {
       renderGuidelines(currentAnswerGuidelines);
@@ -856,6 +946,8 @@
     var run = ++guidelinesRun;
     var question = currentAnswerQuestion;
     var answer = currentAnswerText;
+    var targetId = currentAnswerId;
+    var targetLocalOnly = currentAnswerLocalOnly;
     showGuidelinesLoading();
     openModal(guidelinesModal);
 
@@ -866,13 +958,22 @@
         return;
       }
       return ADM.ai.generateGuidelines(question, answer, { settings: settings }).then(function (generated) {
-        if (run !== guidelinesRun) return;
-        if (generated) {
+        if (!generated) {
+          if (run === guidelinesRun) renderGuidelines(null);
+          return;
+        }
+        if (run === guidelinesRun) {
           currentAnswerGuidelines = generated;
           renderGuidelines(generated);
-        } else {
-          renderGuidelines(null);
         }
+        return persistGeneratedGuidelines(targetId, targetLocalOnly, generated).then(function (stored) {
+          if (!stored || run !== guidelinesRun) return;
+          currentAnswerGuidelines = stored;
+          renderGuidelines(stored);
+        });
+      }).catch(function () {
+        if (run !== guidelinesRun) return;
+        renderGuidelines(null);
       });
     }).catch(function () {
       if (run !== guidelinesRun) return;
@@ -911,6 +1012,7 @@
           return entry.id !== id;
         });
         writeJSON(STORAGE.history, history);
+        uncacheGuidelinesFor(id);
         renderQAList();
         renderHome();
         showQAList(false);
@@ -928,6 +1030,7 @@
           return entry.id !== id;
         });
         feed.total = Math.max(0, feed.total - 1);
+        uncacheGuidelinesFor(id);
         renderQAList();
         renderHome();
         showQAList(false);
@@ -1573,6 +1676,14 @@
                 currentAnswerGuidelines = normalizeGuidelines(saved.answer.guidelines) || currentAnswerGuidelines;
               }
               ensureDeleteAction(saved.answer.id, question, Boolean(saved.localOnly));
+              if (!saved.answer.guidelines && currentAnswerGuidelines) {
+                persistGeneratedGuidelines(saved.answer.id, Boolean(saved.localOnly), currentAnswerGuidelines)
+                  .then(function (stored) {
+                    if (stored && currentAnswerQuestion === question) {
+                      currentAnswerGuidelines = stored;
+                    }
+                  });
+              }
             }
           });
         })

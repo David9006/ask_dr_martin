@@ -166,6 +166,18 @@
     });
   }
 
+  function saveGuidelines(id, guidelines) {
+    return request('/api/answers/' + encodeURIComponent(id) + '/guidelines', {
+      method: 'POST',
+      body: { guidelines: guidelines }
+    }).then(function (payload) {
+      return {
+        answer: payload.answer || null,
+        updated: Boolean(payload.updated)
+      };
+    });
+  }
+
   function deleteAnswer(id) {
     return request('/api/answers/' + encodeURIComponent(id), { method: 'DELETE' });
   }
@@ -202,6 +214,7 @@
     listQuestions: listQuestions,
     findQuestion: findQuestion,
     saveAnswer: saveAnswer,
+    saveGuidelines: saveGuidelines,
     deleteAnswer: deleteAnswer,
     getSettings: getSettings,
     saveSettings: saveSettings
