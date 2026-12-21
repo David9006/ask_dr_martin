@@ -410,6 +410,8 @@
   var clubsGrid = $('#clubs-grid');
   var newsList = $('#news-list');
   var servicesGrid = $('#services-grid');
+  var guidelinesTitle = $('#guidelines-title');
+  var guidelinesLead = $('#guidelines-lead');
   var guidelinesBody = $('#guidelines-body');
 
   var serviceIcons = {
@@ -465,18 +467,40 @@
     }).join('');
   }
 
-  function renderGuidelines() {
+  function normalizeGuidelines(raw) {
+    return ADM.normalizeGuidelines ? ADM.normalizeGuidelines(raw) : null;
+  }
+
+  function renderGuidelines(guidelines) {
+    var normalized = normalizeGuidelines(guidelines);
+    if (guidelinesTitle) {
+      guidelinesTitle.textContent = normalized
+        ? (normalized.title || 'Guidelines for this question')
+        : 'Running guidelines';
+    }
+    if (guidelinesLead) {
+      guidelinesLead.textContent = normalized
+        ? 'Dr. Martin\'s short checklist for this question.'
+        : 'Dr. Martin\'s short checklist before you lace up.';
+    }
     if (!guidelinesBody) return;
-    guidelinesBody.innerHTML = ADM.guidelines.map(function (section) {
+    var sections = normalized ? normalized.sections : ADM.guidelines;
+    guidelinesBody.innerHTML = sections.map(function (section) {
       return (
         '<section class="guideline">' +
-          '<h3>' + escapeHtml(section.title) + '</h3>' +
+          (section.title ? '<h3>' + escapeHtml(section.title) + '</h3>' : '') +
           '<ul>' + section.items.map(function (line) {
             return '<li>' + escapeHtml(line) + '</li>';
           }).join('') + '</ul>' +
         '</section>'
       );
     }).join('');
+  }
+
+  function showGuidelinesLoading() {
+    if (guidelinesTitle) guidelinesTitle.textContent = 'Guidelines';
+    if (guidelinesLead) guidelinesLead.textContent = 'Dr. Martin is writing the guidelines for this answer…';
+    if (guidelinesBody) guidelinesBody.innerHTML = '<p class="guidelines-loading">Just a moment.</p>';
   }
 
   if (clubsGrid) {
@@ -543,7 +567,7 @@
     var guidelinesLink = event.target.closest('[data-open-guidelines]');
     if (guidelinesLink) {
       event.preventDefault();
-      openModal(guidelinesModal);
+      openGuidelinesModal();
     }
   });
 
@@ -713,6 +737,8 @@
   var activeController = null;
   var askRun = 0;
   var currentAnswerText = '';
+  var currentAnswerGuidelines = null;
+  var guidelinesRun = 0;
 
   var SIGN_OFF = /^(best|kind|warm|warmest)?\s*(regards|wishes)\s*,?$/i;
 
@@ -749,7 +775,8 @@
           question: fallback.question,
           text: fallback.answer,
           eyebrow: 'From the archive',
-          meta: 'Archived answer · ' + (fallback.author || 'reader')
+          meta: 'Archived answer · ' + (fallback.author || 'reader'),
+          guidelines: fallback.guidelines
         });
       });
     }
@@ -764,6 +791,8 @@
 
   function showAnswer(opts) {
     currentAnswerText = opts.text;
+    currentAnswerGuidelines = normalizeGuidelines(opts.guidelines);
+    guidelinesRun += 1;
     currentAnswerId = opts.id || null;
     currentAnswerQuestion = opts.question || '';
     var canDelete = Boolean(opts.canDelete && currentAnswerId);
@@ -801,7 +830,7 @@
     }
   }
 
-  function ensureDeleteAction(answerId, questionText) {
+  function ensureDeleteAction(answerId, questionText, localOnly) {
     if (!answerId || !answerBody) return;
     currentAnswerId = answerId;
     var actions = answerBody.querySelector('.answer-foot-actions');
@@ -812,9 +841,43 @@
     button.className = 'btn ghost small danger';
     button.textContent = 'Delete question';
     button.addEventListener('click', function () {
-      openDeleteConfirm(answerId, questionText);
+      openDeleteConfirm(answerId, questionText, localOnly);
     });
     actions.insertBefore(button, actions.firstChild);
+  }
+
+  function openGuidelinesModal() {
+    if (currentAnswerGuidelines || !currentAnswerQuestion || !currentAnswerText) {
+      renderGuidelines(currentAnswerGuidelines);
+      openModal(guidelinesModal);
+      return;
+    }
+
+    var run = ++guidelinesRun;
+    var question = currentAnswerQuestion;
+    var answer = currentAnswerText;
+    showGuidelinesLoading();
+    openModal(guidelinesModal);
+
+    ADM.ai.whenReady().then(function (settings) {
+      if (run !== guidelinesRun) return;
+      if (!ADM.ai.isConfigured(settings)) {
+        renderGuidelines(null);
+        return;
+      }
+      return ADM.ai.generateGuidelines(question, answer, { settings: settings }).then(function (generated) {
+        if (run !== guidelinesRun) return;
+        if (generated) {
+          currentAnswerGuidelines = generated;
+          renderGuidelines(generated);
+        } else {
+          renderGuidelines(null);
+        }
+      });
+    }).catch(function () {
+      if (run !== guidelinesRun) return;
+      renderGuidelines(null);
+    });
   }
 
   function openDeleteConfirm(answerId, questionText, localOnly) {
@@ -946,26 +1009,40 @@
     bindAnswerActions(question, fallback);
   }
 
-  function pushHistory(question, answer) {
-    history.unshift({
+  function pushHistory(question, answer, guidelines) {
+    var entry = {
       id: 'h-' + Date.now(),
       question: question,
       answer: answer,
+      guidelines: normalizeGuidelines(guidelines),
       at: new Date().toISOString()
-    });
+    };
+    history.unshift(entry);
     history = history.slice(0, MAX_HISTORY);
     writeJSON(STORAGE.history, history);
     renderQAList();
     renderHome();
+    return entry;
   }
 
-  function recordAnswer(question, answer) {
+  function recordAnswer(question, answer, guidelines) {
     if (!ADM.auth.getUser()) {
-      pushHistory(question, answer);
-      return Promise.resolve(null);
+      var entry = pushHistory(question, answer, guidelines);
+      return Promise.resolve({
+        answer: {
+          id: entry.id,
+          question: entry.question,
+          answer: entry.answer,
+          guidelines: entry.guidelines,
+          createdAt: entry.at
+        },
+        duplicate: false,
+        updated: false,
+        localOnly: true
+      });
     }
 
-    return ADM.auth.saveAnswer(question, answer).then(function (saved) {
+    return ADM.auth.saveAnswer(question, answer, guidelines).then(function (saved) {
       loadFeed(true, { quiet: true });
       return saved;
     }).catch(function () {
@@ -1083,7 +1160,8 @@
         eyebrow: 'Your last answer',
         meta: 'Answered ' + formatDate(mine.createdAt),
         id: mine.id,
-        canDelete: true
+        canDelete: true,
+        guidelines: mine.guidelines
       };
     }
 
@@ -1096,7 +1174,8 @@
         meta: 'Saved on this device · ' + formatDate(local.at),
         id: local.id,
         canDelete: true,
-        localOnly: true
+        localOnly: true,
+        guidelines: local.guidelines
       };
     }
 
@@ -1108,7 +1187,8 @@
         eyebrow: 'Latest from the Q&A',
         meta: 'Asked by ' + shared.author + ' · ' + formatDate(shared.createdAt),
         id: shared.id,
-        canDelete: shared.mine
+        canDelete: shared.mine,
+        guidelines: shared.guidelines
       };
     }
 
@@ -1118,7 +1198,8 @@
       question: seed.question,
       text: seed.answer,
       eyebrow: 'From the archive',
-      meta: 'Archived answer · ' + (seed.author || 'reader')
+      meta: 'Archived answer · ' + (seed.author || 'reader'),
+      guidelines: seed.guidelines
     };
   }
 
@@ -1164,7 +1245,8 @@
             meta: item.meta,
             id: item.id,
             canDelete: item.canDelete,
-            localOnly: item.localOnly
+            localOnly: item.localOnly,
+            guidelines: item.guidelines
           });
         });
       }
@@ -1227,7 +1309,8 @@
           eyebrow: shared.mine ? 'Your question' : 'Asked by ' + shared.author,
           meta: 'Answered by Dr. Martin · ' + formatDate(shared.createdAt),
           id: shared.id,
-          canDelete: shared.mine
+          canDelete: shared.mine,
+          guidelines: shared.guidelines
         });
         return;
       }
@@ -1244,7 +1327,8 @@
           meta: 'Saved on this device · ' + formatDate(entry.at),
           id: entry.id,
           canDelete: true,
-          localOnly: true
+          localOnly: true,
+          guidelines: entry.guidelines
         });
         return;
       }
@@ -1257,7 +1341,8 @@
         question: seed.question,
         text: seed.answer,
         eyebrow: 'From the archive',
-        meta: 'Archived answer · ' + (seed.author || 'reader')
+        meta: 'Archived answer · ' + (seed.author || 'reader'),
+        guidelines: seed.guidelines
       });
     });
   }
@@ -1334,7 +1419,8 @@
       eyebrow: entry.mine ? 'Your earlier question' : 'Already answered',
       meta: entry.mine
         ? 'Answered by Dr. Martin · ' + formatDate(entry.createdAt)
-        : 'Asked by ' + entry.author + ' · ' + formatDate(entry.createdAt)
+        : 'Asked by ' + entry.author + ' · ' + formatDate(entry.createdAt),
+      guidelines: entry.guidelines
     };
   }
 
@@ -1352,7 +1438,8 @@
           question: seed.question,
           text: seed.answer,
           eyebrow: 'From the archive',
-          meta: 'Archived answer · ' + (seed.author || 'reader')
+          meta: 'Archived answer · ' + (seed.author || 'reader'),
+          guidelines: seed.guidelines
         }
       };
     }
@@ -1371,7 +1458,8 @@
             meta: 'Saved on this device · ' + formatDate(local.at),
             id: local.id,
             canDelete: true,
-            localOnly: true
+            localOnly: true,
+            guidelines: local.guidelines
           }
         };
       }
@@ -1435,7 +1523,8 @@
             question: fallback.question,
             text: fallback.answer,
             eyebrow: 'From the archive',
-            meta: 'Archived answer · ' + (fallback.author || 'reader') + ' — add an API key for new questions'
+            meta: 'Archived answer · ' + (fallback.author || 'reader') + ' — add an API key for new questions',
+            guidelines: fallback.guidelines
           });
         } else {
           showSetup(question, null);
@@ -1468,10 +1557,11 @@
             question: question,
             text: result.text,
             eyebrow: 'Dr. Martin answers',
-            meta: 'Answered by Dr. Martin'
+            meta: 'Answered by Dr. Martin',
+            guidelines: result.guidelines
           });
 
-          recordAnswer(question, result.text).then(function (saved) {
+          recordAnswer(question, result.text, result.guidelines).then(function (saved) {
             if (run !== askRun || !saved) return;
             if (saved.duplicate && saved.answer) {
               showAnswer(sharedDuplicateView(saved.answer));
@@ -1479,7 +1569,10 @@
               return;
             }
             if (saved.answer && currentAnswerQuestion === question && !answerEl.hidden) {
-              ensureDeleteAction(saved.answer.id, question);
+              if (saved.answer.guidelines) {
+                currentAnswerGuidelines = normalizeGuidelines(saved.answer.guidelines) || currentAnswerGuidelines;
+              }
+              ensureDeleteAction(saved.answer.id, question, Boolean(saved.localOnly));
             }
           });
         })

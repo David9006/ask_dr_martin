@@ -69,6 +69,39 @@ ADM.guidelines = [
   }
 ];
 
+// Normalise guidelines coming from the AI, the API or localStorage. The shape is
+// {title, sections:[{title, items:[string]}]}; old array-only values are accepted.
+ADM.normalizeGuidelines = function (raw) {
+  var value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch (err) {
+      return null;
+    }
+  }
+  if (Array.isArray(value)) value = { title: '', sections: value };
+  if (!value || typeof value !== 'object') return null;
+
+  var title = typeof value.title === 'string' ? value.title.trim().slice(0, 120) : '';
+  var sourceSections = Array.isArray(value.sections) ? value.sections : [];
+  var sections = [];
+  sourceSections.slice(0, 6).forEach(function (section) {
+    if (!section || typeof section !== 'object') return;
+    var sectionTitle = typeof section.title === 'string' ? section.title.trim().slice(0, 120) : '';
+    var items = [];
+    (Array.isArray(section.items) ? section.items : []).slice(0, 8).forEach(function (item) {
+      var text = typeof item === 'string' ? item.trim() : '';
+      if (text) items.push(text.slice(0, 400));
+    });
+    if (items.length) sections.push({ title: sectionTitle, items: items });
+  });
+  if (!sections.length) return null;
+  return { title: title, sections: sections };
+};
+
+ADM.seedQA[0].guidelines = { title: 'Running guidelines', sections: ADM.guidelines };
+
 ADM.clubs = [
   {
     id: 'riverside',

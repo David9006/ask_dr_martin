@@ -32,6 +32,14 @@ CREATE TABLE IF NOT EXISTS user_settings (
   updated_at TEXT NOT NULL
 );
 
+-- Per-answer content behind the "click here" link, stored as JSON:
+-- {"title":"...","sections":[{"title":"...","items":["..."]}]}
+CREATE TABLE IF NOT EXISTS answer_guidelines (
+  answer_id TEXT PRIMARY KEY REFERENCES answers(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS answers_user_question ON answers (user_id, lower(question));
 CREATE INDEX IF NOT EXISTS answers_user_created ON answers (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);

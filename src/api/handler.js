@@ -7,6 +7,27 @@ const LOGIN_MAX_FAILURES = 8;
 const MAX_QUESTION = 500;
 const MAX_ANSWER = 8000;
 
+// answer_guidelines was added after the initial deployment. Create it on first
+// use so code can ship before (or without) a manual wrangler migration; the
+// schema.sql statement stays the source of truth for fresh databases.
+const GUIDELINES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS answer_guidelines (
+  answer_id TEXT PRIMARY KEY REFERENCES answers(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)`;
+let guidelinesTableReady = false;
+
+async function ensureAnswerGuidelinesTable(db) {
+  if (guidelinesTableReady) return;
+  try {
+    await db.prepare('SELECT 1 FROM answer_guidelines LIMIT 1').first();
+  } catch (err) {
+    if (!/no such table/i.test(String(err && err.message))) throw err;
+    await db.prepare(GUIDELINES_TABLE_SQL).run();
+  }
+  guidelinesTableReady = true;
+}
+
 // Best-effort throttle. Each isolate keeps its own map, so this slows down
 // brute force rather than guaranteeing a global limit.
 const loginFailures = new Map();
@@ -218,8 +239,64 @@ async function me(request, db) {
 
 /* ---------------------------------------------------------------- answers */
 
+const MAX_GUIDELINE_SECTIONS = 6;
+const MAX_GUIDELINE_ITEMS = 8;
+const MAX_GUIDELINE_TITLE = 120;
+const MAX_GUIDELINE_ITEM = 400;
+const MAX_GUIDELINES_BYTES = 8000;
+
+// Guidelines are {title, sections:[{title, items:[string]}]}. Accept either an
+// object or its JSON string, trim to a bounded shape and return null if empty.
+function normalizeGuidelines(raw) {
+  let value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch (err) {
+      return null;
+    }
+  }
+  if (Array.isArray(value)) value = { title: '', sections: value };
+  if (!value || typeof value !== 'object') return null;
+
+  const title = typeof value.title === 'string' ? value.title.trim().slice(0, MAX_GUIDELINE_TITLE) : '';
+  const sourceSections = Array.isArray(value.sections) ? value.sections : [];
+  const sections = [];
+  for (const section of sourceSections.slice(0, MAX_GUIDELINE_SECTIONS)) {
+    if (!section || typeof section !== 'object') continue;
+    const sectionTitle =
+      typeof section.title === 'string' ? section.title.trim().slice(0, MAX_GUIDELINE_TITLE) : '';
+    const sourceItems = Array.isArray(section.items) ? section.items : [];
+    const items = [];
+    for (const item of sourceItems.slice(0, MAX_GUIDELINE_ITEMS)) {
+      const text = typeof item === 'string' ? item.trim() : '';
+      if (text) items.push(text.slice(0, MAX_GUIDELINE_ITEM));
+    }
+    if (items.length) sections.push({ title: sectionTitle, items });
+  }
+  if (!sections.length) return null;
+  return { title, sections };
+}
+
+function parseGuidelines(raw) {
+  return normalizeGuidelines(raw);
+}
+
+function serializeGuidelines(raw) {
+  const normalized = normalizeGuidelines(raw);
+  if (!normalized) return null;
+  const json = JSON.stringify(normalized);
+  return json.length <= MAX_GUIDELINES_BYTES ? json : null;
+}
+
 function mapAnswer(row) {
-  return { id: row.id, question: row.question, answer: row.answer, createdAt: row.created_at };
+  return {
+    id: row.id,
+    question: row.question,
+    answer: row.answer,
+    guidelines: parseGuidelines(row.guidelines),
+    createdAt: row.created_at
+  };
 }
 
 function mapPublicAnswer(row, viewerId) {
@@ -230,6 +307,7 @@ function mapPublicAnswer(row, viewerId) {
     answer: mine ? row.answer : stripGreeting(row.answer),
     author: row.username,
     mine,
+    guidelines: parseGuidelines(row.guidelines),
     createdAt: row.created_at
   };
 }
@@ -249,6 +327,7 @@ function normalizeQuestionKey(text) {
 async function findDuplicateAnswer(db, question) {
   const key = normalizeQuestionKey(question);
   if (!key) return null;
+  await ensureAnswerGuidelinesTable(db);
 
   const { results } = await db
     .prepare('SELECT id, question FROM answers ORDER BY created_at DESC, id DESC')
@@ -258,8 +337,10 @@ async function findDuplicateAnswer(db, question) {
 
   return db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.created_at, u.username
-       FROM answers a JOIN users u ON u.id = a.user_id
+      `SELECT a.id, a.user_id, a.question, a.answer, a.created_at, u.username, g.content AS guidelines
+       FROM answers a
+       JOIN users u ON u.id = a.user_id
+       LEFT JOIN answer_guidelines g ON g.answer_id = a.id
        WHERE a.id = ?`
     )
     .bind(match.id)
@@ -285,13 +366,16 @@ async function listPublicQuestions(request, db) {
   const limit = clampInt(url.searchParams.get('limit'), FEED_DEFAULT, 1, FEED_MAX);
   const offset = clampInt(url.searchParams.get('offset'), 0, 0, Number.MAX_SAFE_INTEGER);
 
+  await ensureAnswerGuidelinesTable(db);
   const user = await currentUser(request, db);
 
   const [{ results }, count] = await Promise.all([
     db
       .prepare(
-        `SELECT a.id, a.question, a.answer, a.created_at, a.user_id, u.username
-         FROM answers a JOIN users u ON u.id = a.user_id
+        `SELECT a.id, a.question, a.answer, a.created_at, a.user_id, u.username, g.content AS guidelines
+         FROM answers a
+         JOIN users u ON u.id = a.user_id
+         LEFT JOIN answer_guidelines g ON g.answer_id = a.id
          ORDER BY a.created_at DESC, a.id DESC
          LIMIT ? OFFSET ?`
       )
@@ -328,8 +412,15 @@ async function listAnswers(request, db) {
   const user = await currentUser(request, db);
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
 
+  await ensureAnswerGuidelinesTable(db);
   const { results } = await db
-    .prepare('SELECT id, question, answer, created_at FROM answers WHERE user_id = ? ORDER BY created_at DESC')
+    .prepare(
+      `SELECT a.id, a.question, a.answer, a.created_at, g.content AS guidelines
+       FROM answers a
+       LEFT JOIN answer_guidelines g ON g.answer_id = a.id
+       WHERE a.user_id = ?
+       ORDER BY a.created_at DESC`
+    )
     .bind(user.id)
     .all();
 
@@ -350,6 +441,8 @@ async function saveAnswer(request, db) {
   if (answer.length < 1 || answer.length > MAX_ANSWER) {
     return fail(400, 'invalid_answer', `An answer needs 1 to ${MAX_ANSWER} characters.`);
   }
+  const guidelinesJson = serializeGuidelines(body.guidelines);
+  await ensureAnswerGuidelinesTable(db);
 
   const duplicate = await findDuplicateAnswer(db, question);
   if (duplicate) {
@@ -383,10 +476,19 @@ async function saveAnswer(request, db) {
     throw err;
   }
 
+  if (guidelinesJson) {
+    await db
+      .prepare('INSERT INTO answer_guidelines (answer_id, content, created_at) VALUES (?, ?, ?)')
+      .bind(id, guidelinesJson, now)
+      .run();
+  }
+
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.created_at, u.username
-       FROM answers a JOIN users u ON u.id = a.user_id
+      `SELECT a.id, a.user_id, a.question, a.answer, a.created_at, u.username, g.content AS guidelines
+       FROM answers a
+       JOIN users u ON u.id = a.user_id
+       LEFT JOIN answer_guidelines g ON g.answer_id = a.id
        WHERE a.id = ?`
     )
     .bind(id)
@@ -408,6 +510,8 @@ async function deleteAnswer(request, db, id) {
     return fail(403, 'forbidden', 'You can only delete your own questions.');
   }
 
+  await ensureAnswerGuidelinesTable(db);
+  await db.prepare('DELETE FROM answer_guidelines WHERE answer_id = ?').bind(id).run();
   await db.prepare('DELETE FROM answers WHERE id = ? AND user_id = ?').bind(id, user.id).run();
   return json(200, { ok: true, id });
 }

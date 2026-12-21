@@ -44,6 +44,15 @@
     '11. Close with "For more guidelines on <the topic>, click here. I hope this will help!"',
     '    naming the reader\'s own topic. Then, on its own line, "Best Regards," and on',
     '    the next line "Dr. Martin".',
+    '12. After "Dr. Martin", add a separate machine-readable block for the "click here"',
+    '    link, with nothing after its end marker:',
+    '    <<<GUIDELINES>>>',
+    '    {"title":"<short topic title>","sections":[{"title":"<section title>","items":["...","..."]}]}',
+    '    <<<END GUIDELINES>>>',
+    '    Use valid JSON only inside the block. Write 3 or 4 sections with 2 to 4 short,',
+    '    concrete items each, specific to this question and answer (not generic advice)',
+    '    and in the same order as the letter. These items are what the reader sees when',
+    '    they click "click here". Titles should be 2 to 5 words.',
     '',
     'Style rules:',
     '- Second person, short declarative sentences, simple vocabulary, em dashes.',
@@ -62,6 +71,23 @@
     '- Safety valve: if the reader describes chest pain, fainting, heavy bleeding,',
     '  suicidal thoughts or another urgent symptom, keep the same voice but add one',
     '  short sentence telling them to see a doctor today.'
+  ].join('\n');
+
+  // Used for the follow-up turn when the first reply omitted the guidelines
+  // block, or when generating guidelines on demand for an older answer.
+  var GUIDELINES_SYSTEM_PROMPT = [
+    'You write the short checklist behind the "click here" link in Dr. Martin\'s health column.',
+    'It must be specific to the reader\'s question and Dr. Martin\'s answer — not generic advice.',
+    'Reply with JSON only, no Markdown fences or commentary, in exactly this shape:',
+    '{"title":"...","sections":[{"title":"...","items":["...","..."]}]}',
+    'Rules:',
+    '- 3 to 4 sections with 2 to 4 items each; the JSON root must be an object with title and sections.',
+    '- Titles are 2 to 5 words, for example "Before you start", "During the day", "Watch for".',
+    '- Each item is one concrete, practical sentence of at most 20 words.',
+    '- Follow the order of the answer; expand its advice, and include a "Seek help now" or',
+    '  "Stop and see a doctor" section when relevant.',
+    '- Keep Dr. Martin\'s plain, reassuring tone. Never diagnose, prescribe doses, cite studies',
+    '  or mention being an AI.'
   ].join('\n');
 
   function AIError(code, message, cause) {
@@ -244,23 +270,53 @@
     return fallback;
   }
 
-  function systemPromptFor(readerName) {
-    var name = String(readerName || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 20);
-    if (!name) return SYSTEM_PROMPT;
-    var greeted = name.charAt(0).toUpperCase() + name.slice(1);
-    return SYSTEM_PROMPT +
-      '\n\nThe reader is signed in as "' + name + '". Greet them as "Hi ' + greeted + ',".';
+  var GUIDELINES_START = /<<<\s*GUIDELINES\s*>>>/i;
+  var GUIDELINES_END = /<<<\s*END\s+GUIDELINES\s*>>>/i;
+
+  function normalizeGuidelines(raw) {
+    return ADM.normalizeGuidelines ? ADM.normalizeGuidelines(raw) : null;
   }
 
-  async function ask(question, options) {
-    var settings = (options && options.settings) || loadSettings();
-    var signal = options && options.signal;
-    var readerName = options && options.readerName;
-
-    if (!settings.apiKey) {
-      throw new AIError('unconfigured', 'No API key is configured.');
+  function parseJsonBlock(raw) {
+    var text = String(raw || '').trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    var objStart = text.indexOf('{');
+    var arrStart = text.indexOf('[');
+    var start = -1;
+    var close = '';
+    if (objStart !== -1 && (arrStart === -1 || objStart < arrStart)) {
+      start = objStart;
+      close = '}';
+    } else if (arrStart !== -1) {
+      start = arrStart;
+      close = ']';
     }
+    if (start === -1) return null;
+    var end = text.lastIndexOf(close);
+    if (end <= start) return null;
+    try {
+      return JSON.parse(text.slice(start, end + 1));
+    } catch (err) {
+      return null;
+    }
+  }
 
+  function parseAnswerWithGuidelines(raw) {
+    var text = String(raw || '').trim();
+    var start = GUIDELINES_START.exec(text);
+    if (!start) return { text: text, guidelines: null };
+    var answer = text.slice(0, start.index).trim();
+    if (!answer) return { text: text, guidelines: null };
+    var rest = text.slice(start.index + start[0].length);
+    var end = GUIDELINES_END.exec(rest);
+    var block = end ? rest.slice(0, end.index) : rest;
+    return { text: answer, guidelines: normalizeGuidelines(parseJsonBlock(block)) };
+  }
+
+  async function chatCompletion(settings, messages, options) {
+    var opts = options || {};
     var response;
     try {
       response = await fetch(chatEndpoint(settings.baseUrl), {
@@ -271,13 +327,10 @@
         },
         body: JSON.stringify({
           model: settings.model,
-          temperature: 0.7,
-          messages: [
-            { role: 'system', content: systemPromptFor(readerName) },
-            { role: 'user', content: question }
-          ]
+          temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.7,
+          messages: messages
         }),
-        signal: signal
+        signal: opts.signal
       });
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
@@ -299,13 +352,72 @@
       );
     }
 
-    var answer = extractAnswer(payload);
-    if (!answer) {
+    var content = extractAnswer(payload);
+    if (!content) {
       throw new AIError('empty', readErrorMessage(payload, 'The service returned an empty answer.'));
+    }
+    return content;
+  }
+
+  function systemPromptFor(readerName) {
+    var name = String(readerName || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 20);
+    if (!name) return SYSTEM_PROMPT;
+    var greeted = name.charAt(0).toUpperCase() + name.slice(1);
+    return SYSTEM_PROMPT +
+      '\n\nThe reader is signed in as "' + name + '". Greet them as "Hi ' + greeted + ',".';
+  }
+
+  async function generateGuidelines(question, answer, options) {
+    var settings = (options && options.settings) || loadSettings();
+    if (!settings.apiKey) return null;
+
+    var context =
+      'Reader question:\n' + String(question || '').trim() +
+      '\n\nDr. Martin\'s answer:\n' + String(answer || '').trim() +
+      '\n\nWrite the topic-specific guidelines that sit behind the "click here" link. Reply with JSON only.';
+
+    var raw = await chatCompletion(settings, [
+      { role: 'system', content: GUIDELINES_SYSTEM_PROMPT },
+      { role: 'user', content: context }
+    ], { temperature: 0.4, signal: options && options.signal });
+
+    return normalizeGuidelines(parseJsonBlock(raw));
+  }
+
+  async function ask(question, options) {
+    var settings = (options && options.settings) || loadSettings();
+    var signal = options && options.signal;
+    var readerName = options && options.readerName;
+
+    if (!settings.apiKey) {
+      throw new AIError('unconfigured', 'No API key is configured.');
+    }
+
+    var raw = await chatCompletion(settings, [
+      { role: 'system', content: systemPromptFor(readerName) },
+      { role: 'user', content: question }
+    ], { temperature: 0.7, signal: signal });
+
+    var parsed = parseAnswerWithGuidelines(raw);
+    if (!parsed.text) {
+      throw new AIError('empty', 'The service returned an empty answer.');
+    }
+
+    if (!parsed.guidelines) {
+      try {
+        parsed.guidelines = await generateGuidelines(question, parsed.text, {
+          settings: settings,
+          signal: signal
+        });
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+        // Keep the answer even when the guidelines follow-up fails.
+      }
     }
 
     return {
-      text: answer,
+      text: parsed.text,
+      guidelines: parsed.guidelines,
       model: settings.model
     };
   }
@@ -383,6 +495,7 @@
     isConfigured: isConfigured,
     chatEndpoint: chatEndpoint,
     ask: ask,
+    generateGuidelines: generateGuidelines,
     describeError: describeError
   };
 })();

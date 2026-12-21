@@ -1378,6 +1378,12 @@ main {
   gap: 16px;
 }
 
+.guidelines-loading {
+  margin: 0;
+  font-size: 13.5px;
+  color: #5b7484;
+}
+
 .guideline h3 {
   margin: 0 0 6px;
   font-size: 14px;

@@ -153,15 +153,17 @@
       });
   }
 
-  function saveAnswer(question, answer) {
-    return request('/api/answers', { method: 'POST', body: { question: question, answer: answer } })
-      .then(function (payload) {
-        return {
-          answer: payload.answer || null,
-          duplicate: Boolean(payload.duplicate),
-          updated: Boolean(payload.updated)
-        };
-      });
+  function saveAnswer(question, answer, guidelines) {
+    return request('/api/answers', {
+      method: 'POST',
+      body: { question: question, answer: answer, guidelines: guidelines || null }
+    }).then(function (payload) {
+      return {
+        answer: payload.answer || null,
+        duplicate: Boolean(payload.duplicate),
+        updated: Boolean(payload.updated)
+      };
+    });
   }
 
   function deleteAnswer(id) {
