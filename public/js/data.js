@@ -107,6 +107,8 @@ ADM.clubs = [
     id: 'riverside',
     name: 'Riverside Running Club',
     level: 'All levels',
+    mode: 'in_person',
+    city: 'London',
     schedule: 'Tue & Thu · 18:30',
     place: 'Riverside Park, north gate',
     blurb: 'Two social loops of 5 km or 10 km, with a coach at the back so nobody runs alone.'
@@ -115,6 +117,8 @@ ADM.clubs = [
     id: 'early-bird',
     name: 'Early Bird Walkers',
     level: 'Beginner friendly',
+    mode: 'in_person',
+    city: 'London',
     schedule: 'Mon, Wed & Fri · 07:00',
     place: 'Lakeside loop, café steps',
     blurb: 'A brisk 3 km walk before work. Ideal if you are building up to your first run.'
@@ -123,9 +127,22 @@ ADM.clubs = [
     id: 'trail-riders',
     name: 'Weekend Trail Riders',
     level: 'Intermediate',
+    mode: 'in_person',
+    city: 'Bristol',
     schedule: 'Sat · 08:00',
     place: 'Hilltop car park',
     blurb: 'A 25 km mixed-surface ride with a coffee stop halfway. Helmets are required.'
+  },
+  {
+    id: 'online-run-club',
+    name: "Dr. Martin's Online Run Club",
+    level: 'All levels',
+    mode: 'online',
+    city: '',
+    schedule: 'Anytime · weekly check-in',
+    place: 'Online — share your run in the group',
+    blurb: 'A fully online club for readers anywhere: follow the weekly plan, log your runs and cheer each other on.',
+    author: 'Dr. Martin'
   }
 ];
 

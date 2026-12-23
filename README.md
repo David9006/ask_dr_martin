@@ -20,13 +20,13 @@
 | --- | --- |
 | 顶栏 | 五个标签页 **HOME / CLUBS / NEWS / SERVICES / Q&A**，支持鼠标、键盘 `←` `→` `Home` `End` 以及 `#qa` 这样的 hash 深链接；右侧是账户表单和 ⚙ AI settings |
 | HOME | 医生简介、Answers on file / Clubs / Services 实时统计、Latest answer 卡片、四个入口卡片、最新两条新闻 |
-| CLUBS | 示例跑步俱乐部；点 `Join this club` 需要先登录（演示交互） |
+| CLUBS | 示例俱乐部 + 用户创建的 club；支持按定位优先显示同城 club，登录后可创建自己的 club（无需审核） |
 | NEWS | 诊所时间、社区活动等示例新闻 |
 | SERVICES | 在线问诊、体检、营养与恢复计划、跑步损伤筛查 |
 | Q&A | 默认显示公开问题列表，点某条问题进入回答视图，`← All questions` 返回列表 |
 | 横幅 | 课本原图的横幅 + 可交互的提问框；提交问题会自动切到 Q&A 并显示回答 |
 
-页面中的俱乐部、新闻、服务、跑步指南以及内置归档问答都是示例数据，集中在 `public/js/data.js`，替换这里即可改成自己的内容。
+页面中的示例俱乐部、新闻、服务、跑步指南以及内置归档问答都是示例数据，集中在 `public/js/data.js`；用户创建的 club 存在 D1。
 
 #### 快速开始
 
@@ -58,6 +58,14 @@ npm start
 - 每篇 AI 回答都会附带自己的 guidelines（AI 在回答末尾的机器可读块中一并生成，与回答一起保存）：有标题和 3–4 组要点，内容与当前问题和回答相关；不同回答点开的弹窗内容不同，其他读者在公开 Q&A 里打开同一回答看到的也是同一份 guidelines。旧回答没有 guidelines 时，配置了 AI 会在点击 “click here” 时把当前问题 + 回答发给 AI 补一个 turn 生成，并把结果存回该回答：登录状态下通过 `POST /api/answers/:id/guidelines` 写入服务器（之后所有读者看到同一份），未登录的本机历史写回 `localStorage`，未登录查看共享回答时缓存在本机浏览器；未配置 AI 则回退到内置的 Running guidelines。
 
 **回答风格**：Dr. Martin 的 system prompt 模仿课本里的回信——温暖、笃定、内容宽泛（“有用又没用”），反复出现 blood flow 的说法，爱用排比句和貌似精确的泛泛数字，固定以 “click here. I hope this will help!” 和 `Best Regards,` / `Dr. Martin` 结尾。prompt 里还留了一条安全阀：描述胸痛、晕厥、大出血、自伤念头等急症时，会补一句让对方当天就医。
+
+#### Clubs 与定位
+
+- CLUBS 页面列出内置示例 club 和所有读者创建的 club。任何已登录用户都可以点 `Create a club` 创建自己的 club，创建后立即出现在列表里，**没有审核环节**。
+- 创建时必须二选一：**In a city** 并填写城市（只填城市名，例如 `London`），或选择 **Fully online**（完全线上，不需要城市）。级别、时间、地点/加入方式、描述是可选项。
+- 打开 CLUBS 页面时会请求浏览器定位（Geolocation API），再通过 `/api/geo/reverse` 反查城市名。能获取定位时，**同城市的线下 club 排在最前**；定位不可用或被拒绝时，**完全线上的 club 排在最前**。可用 `Use my location` / `Try again` 手动重试。
+- 城市匹配忽略大小写、重音符号、标点和常见后缀（如 `City`、`市`），并同时匹配本地语言和英文城市名。
+- `Join this club` 仍是演示交互：需要登录，但不会写入服务器。
 
 #### 账户
 
@@ -141,7 +149,7 @@ src/api/                       可在 Workers 与 Node 间共享的 ES 模块
 server/                        本地开发用（不部署）
   dev.mjs                      静态文件服务 + 调同一个 handler
   d1-node.mjs                  node:sqlite → D1 prepare/bind 适配
-schema.sql                     users / sessions / answers / user_settings / answer_guidelines
+schema.sql                     users / sessions / answers / user_settings / answer_guidelines / clubs / clubs
 wrangler.toml                  Pages 项目配置与 D1 绑定
 package.json                   npm scripts（无 dependencies）
 README.md                      本文件
@@ -203,6 +211,9 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | `POST /api/answers` | 是 | `{question, answer, guidelines?}`（问题 3–500 字符、回答 1–8000 字符；`guidelines` 是可选对象 `{title, sections:[{title, items:[string]}]}`）。如果已有相同问题（忽略标点、空格和大小写），不会插入也不会更新，返回 200 `{answer, duplicate:true, updated:false}`；新插入返回 201 `{answer, duplicate:false, updated:false}`，`answer` 含 `author`/`mine`/`guidelines` |
 | `POST /api/answers/:id/guidelines` | 是 | 为缺少 guidelines 的已有回答补存 guidelines：`{guidelines:{title, sections:[{title, items:[string]}]}}`。任意已登录用户可填，但只在该回答尚无 guidelines 时写入（已有则原样返回、不覆盖）；返回 200 `{answer, updated}`，`updated` 表示本次是否写入；未登录 401、回答不存在 404 `answer_not_found`、空/非法 guidelines 400 `invalid_guidelines` |
 | `DELETE /api/answers/:id` | 是 | 删除自己保存的问题：成功返回 200 `{ok:true, id}`；未登录 401、不是自己的问题 403 `forbidden`、不存在 404 `answer_not_found` |
+| `GET /api/clubs` | 否（公开） | 所有读者创建的 club（内置示例 club 在 `public/js/data.js`，不在此接口）：`{clubs:[{id,name,mode,city,level,schedule,place,blurb,author,mine,createdAt}]}`；`mode` 为 `in_person` 或 `online`，`mine` 表示当前登录用户是否创建者 |
+| `POST /api/clubs` | 是 | `{name, mode, city?, level?, schedule?, place?, blurb?}`：`name` 3–80 字符；`mode` 必须是 `in_person` 或 `online`；`in_person` 时 `city` 必填（2–80 字符，精确到城市），`online` 忽略 `city`；`level` 为 `All levels` / `Beginner friendly` / `Intermediate` / `Advanced`（默认 `All levels`）；`schedule` ≤120、`place` ≤160、`blurb` ≤600。创建后立即公开返回 201 `{club}`，无审核；未登录 401 `invalid_session` |
+| `GET /api/geo/reverse` | 否（公开） | `?lat=纬度&lon=经度&lang=语言`，返回 `{city, cityEn}`。服务端调用 BigDataCloud 反向地理编码（非英文语言会同时查英文城市名作别名）；坐标非法返回 400 `invalid_coordinates`；查询失败返回空 `city`，前端回退为优先线上 club |
 | `GET /api/settings` | 是 | `{settings: {baseUrl, model, apiKey} 或 null, encrypted: boolean}`；`apiKey` 为解密后的值（仅返回给本人） |
 | `POST /api/settings` | 是 | `{baseUrl, model, apiKey}`：baseUrl 为 http(s) 且 ≤300 字符、model ≤120、apiKey ≤400；按 `user_id` upsert 后返回 `{settings, encrypted}` |
 | `GET /api/health` | 否 | `{ok:true}` |
@@ -220,6 +231,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | `answers` | `id` (PK), `user_id`, `question`, `answer`, `created_at` | 用户问答；唯一索引 `(user_id, lower(question))` 保证同问题更新；索引 `(user_id, created_at DESC)` |
 | `user_settings` | `user_id` (PK), `base_url`, `model`, `api_key`, `updated_at` | 每用户一行 AI 设置；`api_key` 为密文（见下） |
 | `answer_guidelines` | `answer_id` (PK, FK→`answers.id`), `content`, `created_at` | 每条回答的 `click here` 内容；`content` 是 JSON `{title, sections:[{title, items}]}`，删除回答时级联删除 |
+| `clubs` | `id` (PK), `user_id`, `name`, `mode`, `city`, `level`, `schedule`, `place`, `blurb`, `created_at` | 用户创建的 club；`mode` 为 `in_person`（`city` 必填）或 `online`（`city` 为空）；外键 `user_id` 指向 `users.id`；索引 `clubs_created` |
 
 `schema.sql` 改动后要重新应用：本地 `npm run db:init:local`，线上 `npm run db:init`。
 问题重复判断在应用层完成：`normalizeQuestionKey()` 优先用 Unicode 归一化，去掉标点、空白并忽略大小写后比较（不需要改表结构）。
@@ -259,6 +271,8 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 
 **每条回答的 guidelines**：`SYSTEM_PROMPT` 第 12 步要求模型在 `Dr. Martin` 署名后输出 `<<<GUIDELINES>>> ... <<<END GUIDELINES>>>` 的 JSON 块；`ai.js` 的 `parseAnswerWithGuidelines()` 把答案和 guidelines 拆开，如果首轮没有有效块，`ask()` 会调用 `generateGuidelines()` 把当前问题和回答作为上下文发第二个 turn（使用 `GUIDELINES_SYSTEM_PROMPT`）补生成。`ADM.normalizeGuidelines()`（`js/data.js`）统一裁剪校验 `{title, sections:[{title, items}]}`；`POST /api/answers` 把 guidelines 存进 `answer_guidelines`，公开列表/详情按回答返回。`app.js` 的 `openGuidelinesModal()` 渲染当前回答的 guidelines；旧回答缺失时会按需调用 `generateGuidelines()`，生成后由 `persistGeneratedGuidelines()` 存回：登录用户调用 `POST /api/answers/:id/guidelines` 写入 D1，本机历史更新 `localStorage` 的 `adm.qa.history` 条目，未登录查看共享回答时缓存在 `adm.qa.guidelines`（并更新内存 feed）；未配置 AI 时回退到内置 `ADM.guidelines`，内置归档问题自带 Running guidelines。
 
+**Clubs 与定位排序**：`public/js/data.js` 的 `ADM.clubs` 是内置示例 club（含 `mode` 和 `city`），用户创建的 club 由 `GET /api/clubs` 加载到 `remoteClubs`，`renderClubs()` 通过 `orderedClubs()` 合并排序。进入 CLUBS 页（`activateTab('clubs')`）时 `requestClubLocation()` 调用 `navigator.geolocation.getCurrentPosition`，再调用 `ADM.auth.reverseGeocode()` → `GET /api/geo/reverse` 取得城市（同时保留本地语言与英文别名）；`normalizeCityName()` 忽略大小写、重音、标点以及 `City`/`市` 后缀进行比较。定位成功时排序为：同城线下 → 完全线上 → 其他城市；定位失败/被拒绝时为：完全线上 → 线下。`openCreateClub()` 打开 `#club-modal`，`syncClubModeFields()` 在城市与完全线上之间切换，提交 `POST /api/clubs` 成功后将返回的 club 前插到 `remoteClubs` 并重绘；未登录时 `promptLogin()` 提示登录。服务端 `ensureClubsTable()` 会在首次使用时自动建表，方便先上线后迁移。
+
 **重复问题与删除**：`app.js` 的 `normalizeQuestionKey()` 先检查内置归档、本机历史和已加载的 `feed.items`，未命中再调用 `ADM.auth.findQuestion()`（公开的 `GET /api/questions/lookup`）；命中就显示旧回答并跳过 AI 调用与保存。`POST /api/answers` 在服务端也会用同样的归一化规则拦截跨用户或并发的重复。删除通过详情页的 `Delete question` → `#delete-modal` 确认后调用 `DELETE /api/answers/:id`；未登录的本机历史条目直接改 `localStorage`。
 
 **修改 prompt / 风格**：在 `public/js/ai.js` 顶部的 `SYSTEM_PROMPT`（其中第 12 步定义 guidelines 块）和 `GUIDELINES_SYSTEM_PROMPT`（第二个 turn / 旧回答补生成）。`systemPromptFor(readerName)` 会在登录时追加 `Hi <用户名>,` 指示；请求参数为 `temperature: 0.7`（guidelines 为 `0.4`），前端 45 秒超时。修改 prompt 时请保留急症安全阀，并确认回答仍能被 Markdown 渲染。
@@ -272,7 +286,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 - 新接口：在 `src/api/handler.js` 的 `switch (route)` 中添加路由和 handler，校验输入并返回 `json` / `fail`，同时更新本 README 的 API 表。
 - 新页面功能：优先改 `public/js/data.js`（纯数据）和 `app.js`（视图）；样式集中在 `styles.css`。
 - 不提交密钥：`.dev.vars`、`.env*`、`server/data/`、`*.db`、`*.log`、`.wrangler/` 均在 `.gitignore` 中；代码里不要硬编码 key。
-- **目前没有自动化测试套件**。提交前至少手工验证：注册/登录/登出、设置保存（登录后加密 / 未登录本机）、提问（有 key / 无 key / 取消 / 超时）、公开列表翻页、Markdown 表格/代码/`$...$`/`\ce{}`、恶意 HTML 被清洗、移动端无横向溢出。
+- **目前没有自动化测试套件**。提交前至少手工验证：注册/登录/登出、设置保存（登录后加密 / 未登录本机）、提问（有 key / 无 key / 取消 / 超时）、公开列表翻页、Create a club（城市必填 / 完全线上 / 未登录提示）与定位排序（同城优先 / 拒绝定位时线上优先）、Markdown 表格/代码/`$...$`/`\ce{}`、恶意 HTML 被清洗、移动端无横向溢出。
 
 #### 部署到 Cloudflare Pages
 
@@ -291,7 +305,7 @@ npx wrangler d1 create ask-dr-martin-db
 npm run db:init          # 远端 D1：wrangler d1 execute ask-dr-martin-db --remote --file=./schema.sql
 ```
 
-> `answer_guidelines` 表带有兼容兜底：API 首次用到时会自动 `CREATE TABLE IF NOT EXISTS`，所以即使先上线代码、忘了立刻跑迁移，Q&A 接口也不会因为缺表报 `schema_missing`；`schema.sql` 仍是新数据库的权威定义，建议照常执行 `npm run db:init`。
+> `answer_guidelines` 和 `clubs` 表带有兼容兜底：API 首次用到时会自动 `CREATE TABLE IF NOT EXISTS`，所以即使先上线代码、忘了立刻跑迁移，对应接口也不会因为缺表报 `schema_missing`；`schema.sql` 仍是新数据库的权威定义，建议照常执行 `npm run db:init`。
 
 2. 设置加密密钥：
 
@@ -351,7 +365,9 @@ npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
 - `GET /api/questions` 是公开的，Q&A 会向所有人显示提问者用户名、问题和回答。
 - 登录限流是每个 Worker isolate 内存里的计数，不是全局精确限流。
 - 会话令牌和未登录时的 AI key 存在浏览器 `localStorage`；登录后 AI key 由服务器保管并以加密形式存 D1（未配置 `SETTINGS_KEY` 时为明文），浏览器需要拿到解密后的 key 直连服务商。
-- 俱乐部 “加入” 是演示交互，不会写入服务器。
+- Club 没有审核、编辑或删除流程：任何登录用户都可以立即创建并公开显示；`Join this club` 仍是演示交互，不会写入服务器。
+- 定位功能需要浏览器授权，且只在 HTTPS 或 localhost 下可用；反向地理编码依赖第三方 BigDataCloud（会把坐标发送给它），外网不可用时按“无法获取位置”处理，优先显示线上 club。
+- 城市匹配基于城市名称（含本地语言与英文别名）而非行政区划 ID，不同译名可能无法匹配。
 - 没有自动化测试，只有手工验证流程。
 
 ---
@@ -368,13 +384,13 @@ This document has two parts: a **user guide** (how to use the site) and a **cont
 | --- | --- |
 | Header | Five tabs **HOME / CLUBS / NEWS / SERVICES / Q&A**, with mouse, keyboard `←` `→` `Home` `End` and hash deep links such as `#qa`; the account form and ⚙ AI settings sit on the right |
 | HOME | Introduction, live Answers on file / Clubs / Services counts, a Latest answer card, four destination cards and the two most recent news items |
-| CLUBS | Sample running clubs; `Join this club` asks you to log in first (demo interaction) |
+| CLUBS | Sample clubs plus reader-created clubs; location-based city priority, and signed-in readers can create a club without review |
 | NEWS | Sample clinic hours and community news |
 | SERVICES | Consultations, health checks, nutrition/recovery plans and running injury screening |
 | Q&A | Shows the public question list first; opening a question switches to the answer view, and `← All questions` goes back |
 | Hero | Textbook banner image with a live question box; submitting switches to Q&A and shows the answer |
 
-Clubs, news, services, guidelines and the archived Q&A are sample content collected in `public/js/data.js`; edit that file to use your own copy.
+Sample clubs, news, services, guidelines and the archived Q&A are collected in `public/js/data.js`; reader-created clubs live in D1.
 
 #### Quick start
 
@@ -406,6 +422,14 @@ You can browse every tab and read the archived answer without an account. Asking
 - Every AI answer carries its own guidelines (generated together with the answer in a machine-readable block and saved with it): a title plus 3–4 sections, specific to the question and answer, so different answers open different content. Other readers opening the same shared answer see the same guidelines. Older answers without guidelines ask the AI for a follow-up turn using the current question + answer when “click here” is clicked (when AI is configured), then save the result back to the answer: signed-in users persist it to the server via `POST /api/answers/:id/guidelines` (all readers then see the same content), signed-out local history stores it in `localStorage`, and signed-out shared answers cache it in this browser; without AI, they fall back to the built-in Running guidelines.
 
 **Voice**: Dr. Martin's system prompt mirrors the textbook reply — warm, confident and deliberately vague (“useful yet useless”), with repeated blood-flow phrases, parallel `It will…` clauses, oddly specific but generic numbers, and the fixed “click here. I hope this will help!” / `Best Regards,` / `Dr. Martin` ending. A safety valve tells readers with urgent symptoms (chest pain, fainting, heavy bleeding, suicidal thoughts) to see a doctor today.
+
+#### Clubs and location
+
+- The CLUBS page lists the sample clubs plus every club created by readers. Any signed-in user can press `Create a club` to add their own; it appears straight away with **no review or approval step**.
+- Creating a club requires choosing **In a city** and entering a city (city-level only, e.g. `London`), or **Fully online** (no city needed). Level, schedule, place/join details and description are optional.
+- Opening CLUBS asks the browser for its location (Geolocation API) and resolves the city through `/api/geo/reverse`. When a location is available, **in-person clubs in your city come first**; when location is unavailable or denied, **fully online clubs come first**. Use `Use my location` / `Try again` to retry.
+- City matching ignores case, accents, punctuation and common suffixes (`City`, `市`) and checks both the localised and English city names.
+- `Join this club` remains a demo: it asks you to log in but is not stored server-side.
 
 #### Accounts
 
@@ -551,6 +575,9 @@ Authenticated endpoints take `Authorization: Bearer <token>`. Request bodies are
 | `POST /api/answers` | yes | `{question, answer, guidelines?}` (question 3–500 chars, answer 1–8000 chars; `guidelines` is an optional `{title, sections:[{title, items:[string]}]}` object). If an equivalent question exists (punctuation, whitespace and case ignored) nothing is inserted or updated: returns 200 `{answer, duplicate:true, updated:false}`; a new row returns 201 `{answer, duplicate:false, updated:false}` with `author`/`mine`/`guidelines` on `answer` |
 | `POST /api/answers/:id/guidelines` | yes | Backfills guidelines for an existing answer that lacks them: `{guidelines:{title, sections:[{title, items:[string]}]}}`. Any signed-in user may fill a missing set, but existing guidelines are returned untouched and never overwritten; returns 200 `{answer, updated}` where `updated` says whether this call inserted them; 401 when signed out, 404 `answer_not_found` for unknown answers, 400 `invalid_guidelines` for empty/invalid input |
 | `DELETE /api/answers/:id` | yes | Deletes one of the caller's own questions: 200 `{ok:true, id}`; 401 when signed out, 403 `forbidden` for someone else's question, 404 `answer_not_found` when missing |
+| `GET /api/clubs` | no (public) | Reader-created clubs (sample clubs live in `public/js/data.js` and are not returned here): `{clubs:[{id,name,mode,city,level,schedule,place,blurb,author,mine,createdAt}]}`; `mode` is `in_person` or `online`, `mine` marks the caller's own clubs |
+| `POST /api/clubs` | yes | `{name, mode, city?, level?, schedule?, place?, blurb?}`: `name` 3–80 chars; `mode` must be `in_person` or `online`; `in_person` requires `city` (2–80 chars, city-level), `online` ignores `city`; `level` must be `All levels` / `Beginner friendly` / `Intermediate` / `Advanced` (default `All levels`); `schedule` ≤120, `place` ≤160, `blurb` ≤600. Publishes immediately with no review and returns 201 `{club}`; 401 `invalid_session` when signed out |
+| `GET /api/geo/reverse` | no (public) | `?lat=...&lon=...&lang=...` returns `{city, cityEn}`. The server calls BigDataCloud reverse geocoding (non-English languages also look up the English city name as an alias); invalid coordinates return 400 `invalid_coordinates`; lookup failures return an empty `city`, so the client falls back to online-first ordering |
 | `GET /api/settings` | yes | `{settings: {baseUrl, model, apiKey} or null, encrypted: boolean}`; `apiKey` is decrypted and returned only to the owner |
 | `POST /api/settings` | yes | `{baseUrl, model, apiKey}`: http(s) base URL ≤300 chars, model ≤120, api key ≤400; upserts by `user_id` and returns `{settings, encrypted}` |
 | `GET /api/health` | no | `{ok:true}` |
@@ -568,6 +595,7 @@ Everything in `schema.sql` uses `CREATE TABLE IF NOT EXISTS`, so re-applying it 
 | `answers` | `id` (PK), `user_id`, `question`, `answer`, `created_at` | User Q&A; unique index `(user_id, lower(question))` makes repeats update; index `(user_id, created_at DESC)` |
 | `user_settings` | `user_id` (PK), `base_url`, `model`, `api_key`, `updated_at` | One row of AI settings per user; `api_key` is ciphertext (see below) |
 | `answer_guidelines` | `answer_id` (PK, FK→`answers.id`), `content`, `created_at` | Per-answer “click here” content; `content` is JSON `{title, sections:[{title, items}]}` and is deleted with the answer |
+| `clubs` | `id` (PK), `user_id`, `name`, `mode`, `city`, `level`, `schedule`, `place`, `blurb`, `created_at` | Reader-created clubs; `mode` is `in_person` (requires `city`) or `online` (empty `city`); `user_id` references `users.id`; index `clubs_created` |
 
 After changing `schema.sql`, re-apply it: locally `npm run db:init:local`, remotely `npm run db:init`.
 Duplicate detection happens in application code: `normalizeQuestionKey()` applies Unicode normalisation, strips punctuation and whitespace and lowercases before comparing (no schema change needed).
@@ -607,6 +635,8 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 
 **Per-answer guidelines**: step 12 of `SYSTEM_PROMPT` asks the model to append a JSON block after the `Dr. Martin` signature between `<<<GUIDELINES>>>` and `<<<END GUIDELINES>>>`; `parseAnswerWithGuidelines()` in `ai.js` splits answer and guidelines (and `generateGuidelines()` sends a follow-up turn with the current question + answer using `GUIDELINES_SYSTEM_PROMPT` when the first reply had no valid block). `ADM.normalizeGuidelines()` (`js/data.js`) trims and validates `{title, sections:[{title, items}]}`; `POST /api/answers` stores guidelines in `answer_guidelines` and the public feed/answers return them per row. `openGuidelinesModal()` in `app.js` renders the current answer's guidelines; legacy answers lacking them generate on demand, then `persistGeneratedGuidelines()` saves the result back: signed-in users call `POST /api/answers/:id/guidelines` (D1), local history updates its `adm.qa.history` entry in `localStorage`, and signed-out views of shared answers cache under `adm.qa.guidelines` (plus the in-memory feed); without AI they fall back to the built-in `ADM.guidelines`; the built-in archive carries the Running guidelines.
 
+**Clubs and location ordering**: `ADM.clubs` in `public/js/data.js` holds the sample clubs (with `mode` and `city`); reader-created clubs are fetched from `GET /api/clubs` into `remoteClubs`, and `renderClubs()` merges and sorts them via `orderedClubs()`. Opening CLUBS (`activateTab('clubs')`) calls `requestClubLocation()`, which uses `navigator.geolocation.getCurrentPosition` and then `ADM.auth.reverseGeocode()` → `GET /api/geo/reverse` to resolve the city (keeping both the localised and English names); `normalizeCityName()` ignores case, accents, punctuation and `City`/`市` suffixes. With a location, ordering is: same-city in-person → fully online → other cities; without one, it is: fully online → in-person. `openCreateClub()` opens `#club-modal`, `syncClubModeFields()` toggles city vs online fields, and a successful `POST /api/clubs` prepends the returned club to `remoteClubs` and re-renders; signed-out clicks call `promptLogin()`. On the server, `ensureClubsTable()` creates the table lazily on first use so code can ship before a manual migration.
+
 **Duplicates and deletion**: `normalizeQuestionKey()` in `app.js` checks the built-in archive, local history and the loaded `feed.items` first, then `ADM.auth.findQuestion()` (the public `GET /api/questions/lookup`); a hit shows the old answer and skips both the AI call and saving. `POST /api/answers` enforces the same normalisation server-side against cross-user or concurrent duplicates. Deleting goes through `Delete question` → `#delete-modal` → `DELETE /api/answers/:id`; signed-out local history entries are removed from `localStorage` directly.
 
 **Changing the prompt / voice**: edit `SYSTEM_PROMPT` at the top of `public/js/ai.js` (step 12 defines the guidelines block) and `GUIDELINES_SYSTEM_PROMPT` (follow-up / legacy generation). `systemPromptFor(readerName)` appends the `Hi <username>,` instruction when signed in; requests use `temperature: 0.7` (`0.4` for guidelines) with a 45-second client timeout. Keep the urgent-symptom safety valve and verify answers still render as Markdown.
@@ -620,7 +650,7 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 - New endpoint: add the route and handler to `src/api/handler.js`'s `switch (route)`, validate input, return `json` / `fail`, and update the API table here.
 - New UI feature: prefer `public/js/data.js` for data and `app.js` for views; styles live in `styles.css`.
 - Never commit secrets: `.dev.vars`, `.env*`, `server/data/`, `*.db`, `*.log`, `.wrangler/` are gitignored; do not hard-code keys.
-- **There is no automated test suite.** Before submitting, manually verify: register/login/logout, settings save (encrypted when signed in / local when signed out), asking (with key / without key / cancel / timeout), public feed pagination, Markdown tables/code/`$...$`/`\ce{}`, malicious HTML sanitised, and no horizontal overflow on mobile.
+- **There is no automated test suite.** Before submitting, manually verify: register/login/logout, settings save (encrypted when signed in / local when signed out), asking (with key / without key / cancel / timeout), public feed pagination, Create a club (required city / fully online / logged-out prompt) and location ordering (city first / online first when location is denied), Markdown tables/code/`$...$`/`\ce{}`, malicious HTML sanitised, and no horizontal overflow on mobile.
 
 #### Deploying to Cloudflare Pages
 
@@ -639,7 +669,7 @@ Copy the printed `database_id` into `[[d1_databases]]` in `wrangler.toml` (the b
 npm run db:init          # remote D1: wrangler d1 execute ask-dr-martin-db --remote --file=./schema.sql
 ```
 
-> `answer_guidelines` has a compatibility fallback: the API runs `CREATE TABLE IF NOT EXISTS` on first use, so shipping code before running the migration will not make Q&A endpoints fail with `schema_missing`. `schema.sql` is still the canonical definition for fresh databases, so running `npm run db:init` remains the recommended step.
+> `answer_guidelines` and `clubs` have a compatibility fallback: the API runs `CREATE TABLE IF NOT EXISTS` on first use, so shipping code before running the migration will not make those endpoints fail with `schema_missing`. `schema.sql` is still the canonical definition for fresh databases, so running `npm run db:init` remains the recommended step.
 
 2. Set the encryption secret:
 
@@ -699,5 +729,7 @@ Other notes:
 - `GET /api/questions` is public: Q&A exposes asker usernames, questions and answers to everyone.
 - Login throttling is an in-memory counter per Worker isolate, not a precise global rate limit.
 - Session tokens and signed-out AI keys live in `localStorage`; signed-in AI keys are held by the server in encrypted form in D1 (plaintext without `SETTINGS_KEY`), and the browser receives the decrypted key to call the provider directly.
-- Club “Join” is a demo interaction and is not persisted server-side.
+- Clubs have no review, edit or delete flow: any signed-in user can publish one immediately; `Join this club` is still a demo and is not persisted server-side.
+- Geolocation needs browser permission and only works on HTTPS or localhost; reverse geocoding uses the third-party BigDataCloud service (coordinates are sent to it). If outbound network access fails, the app treats location as unavailable and shows online clubs first.
+- City matching compares names (localised and English aliases), not administrative IDs, so different translations of the same city may not match.
 - No automated tests; verification is a manual checklist.

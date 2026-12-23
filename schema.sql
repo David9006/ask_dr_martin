@@ -40,6 +40,21 @@ CREATE TABLE IF NOT EXISTS answer_guidelines (
   created_at TEXT NOT NULL
 );
 
+-- Reader-created clubs. mode is 'in_person' (with a city) or 'online'.
+CREATE TABLE IF NOT EXISTS clubs (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'in_person',
+  city TEXT,
+  level TEXT NOT NULL DEFAULT 'All levels',
+  schedule TEXT NOT NULL DEFAULT '',
+  place TEXT NOT NULL DEFAULT '',
+  blurb TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS answers_user_question ON answers (user_id, lower(question));
 CREATE INDEX IF NOT EXISTS answers_user_created ON answers (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
+CREATE INDEX IF NOT EXISTS clubs_created ON clubs (created_at DESC);

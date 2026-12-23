@@ -28,6 +28,31 @@ async function ensureAnswerGuidelinesTable(db) {
   guidelinesTableReady = true;
 }
 
+const CLUBS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clubs (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'in_person',
+  city TEXT,
+  level TEXT NOT NULL DEFAULT 'All levels',
+  schedule TEXT NOT NULL DEFAULT '',
+  place TEXT NOT NULL DEFAULT '',
+  blurb TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+)`;
+let clubsTableReady = false;
+
+async function ensureClubsTable(db) {
+  if (clubsTableReady) return;
+  try {
+    await db.prepare('SELECT 1 FROM clubs LIMIT 1').first();
+  } catch (err) {
+    if (!/no such table/i.test(String(err && err.message))) throw err;
+    await db.prepare(CLUBS_TABLE_SQL).run();
+  }
+  clubsTableReady = true;
+}
+
 // Best-effort throttle. Each isolate keeps its own map, so this slows down
 // brute force rather than guaranteeing a global limit.
 const loginFailures = new Map();
@@ -71,6 +96,12 @@ export async function handleApi(request, env, options = {}) {
         return await listAnswers(request, db);
       case 'POST /answers':
         return await saveAnswer(request, db);
+      case 'GET /clubs':
+        return await listClubs(request, db);
+      case 'POST /clubs':
+        return await createClub(request, db);
+      case 'GET /geo/reverse':
+        return await reverseGeocode(request);
       case 'GET /settings':
         return await getSettings(request, db, env.SETTINGS_KEY);
       case 'POST /settings':
@@ -567,6 +598,170 @@ async function deleteAnswer(request, db, id) {
   await db.prepare('DELETE FROM answer_guidelines WHERE answer_id = ?').bind(id).run();
   await db.prepare('DELETE FROM answers WHERE id = ? AND user_id = ?').bind(id, user.id).run();
   return json(200, { ok: true, id });
+}
+
+/* ----------------------------------------------------------------- clubs */
+
+const MAX_CLUB_NAME = 80;
+const MAX_CLUB_CITY = 80;
+const MAX_CLUB_SCHEDULE = 120;
+const MAX_CLUB_PLACE = 160;
+const MAX_CLUB_BLURB = 600;
+const CLUB_LEVELS = ['All levels', 'Beginner friendly', 'Intermediate', 'Advanced'];
+
+function cleanSingleLine(value) {
+  return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+}
+
+function cleanMultiline(value) {
+  return String(value == null ? '' : value).replace(/\r\n?/g, '\n').trim();
+}
+
+function mapClub(row, viewerId) {
+  const online = row.mode === 'online';
+  return {
+    id: row.id,
+    name: row.name,
+    mode: online ? 'online' : 'in_person',
+    city: online ? '' : row.city || '',
+    level: row.level || 'All levels',
+    schedule: row.schedule || '',
+    place: row.place || '',
+    blurb: row.blurb || '',
+    author: row.username || '',
+    mine: Boolean(viewerId && Number(viewerId) === Number(row.user_id)),
+    createdAt: row.created_at
+  };
+}
+
+async function listClubs(request, db) {
+  await ensureClubsTable(db);
+  const user = await currentUser(request, db);
+  const { results } = await db
+    .prepare(
+      `SELECT c.id, c.user_id, c.name, c.mode, c.city, c.level, c.schedule, c.place,
+              c.blurb, c.created_at, u.username
+       FROM clubs c
+       JOIN users u ON u.id = c.user_id
+       ORDER BY c.created_at DESC, c.id DESC
+       LIMIT 500`
+    )
+    .all();
+  return json(200, { clubs: (results || []).map((row) => mapClub(row, user ? user.id : null)) });
+}
+
+async function createClub(request, db) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  const body = await readJson(request);
+  const name = cleanSingleLine(body.name);
+  if (name.length < 3 || name.length > MAX_CLUB_NAME) {
+    return fail(400, 'invalid_club_name', `A club name needs 3 to ${MAX_CLUB_NAME} characters.`);
+  }
+
+  const mode = body.mode === 'online' ? 'online' : body.mode === 'in_person' ? 'in_person' : '';
+  if (!mode) {
+    return fail(400, 'invalid_club_mode', 'Choose whether the club meets in a city or is fully online.');
+  }
+
+  let city = '';
+  if (mode === 'in_person') {
+    city = cleanSingleLine(body.city);
+    if (city.length < 2 || city.length > MAX_CLUB_CITY) {
+      return fail(400, 'invalid_city', `Enter the city where the club meets (2 to ${MAX_CLUB_CITY} characters), or choose fully online.`);
+    }
+  }
+
+  const level = cleanSingleLine(body.level) || 'All levels';
+  if (CLUB_LEVELS.indexOf(level) === -1) {
+    return fail(400, 'invalid_club_level', 'Choose one of the listed club levels.');
+  }
+
+  const schedule = cleanSingleLine(body.schedule);
+  if (schedule.length > MAX_CLUB_SCHEDULE) {
+    return fail(400, 'invalid_schedule', `Keep the schedule to ${MAX_CLUB_SCHEDULE} characters or fewer.`);
+  }
+
+  const place = cleanSingleLine(body.place);
+  if (place.length > MAX_CLUB_PLACE) {
+    return fail(400, 'invalid_place', `Keep the meeting place to ${MAX_CLUB_PLACE} characters or fewer.`);
+  }
+
+  const blurb = cleanMultiline(body.blurb);
+  if (blurb.length > MAX_CLUB_BLURB) {
+    return fail(400, 'invalid_blurb', `Keep the description to ${MAX_CLUB_BLURB} characters or fewer.`);
+  }
+
+  await ensureClubsTable(db);
+  const now = new Date().toISOString();
+  const id = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+  await db
+    .prepare(
+      `INSERT INTO clubs (id, user_id, name, mode, city, level, schedule, place, blurb, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(id, user.id, name, mode, city || null, level, schedule, place, blurb, now)
+    .run();
+
+  const row = await db
+    .prepare(
+      `SELECT c.id, c.user_id, c.name, c.mode, c.city, c.level, c.schedule, c.place,
+              c.blurb, c.created_at, u.username
+       FROM clubs c
+       JOIN users u ON u.id = c.user_id
+       WHERE c.id = ?`
+    )
+    .bind(id)
+    .first();
+  return json(201, { club: mapClub(row, user.id) });
+}
+
+/* ---------------------------------------------------------- geolocation */
+
+const GEOCODE_TIMEOUT_MS = 5500;
+const BIGDATACLOUD_REVERSE = 'https://api.bigdatacloud.net/data/reverse-geocode-client';
+
+async function fetchReverseCity(lat, lon, localityLanguage) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEOCODE_TIMEOUT_MS);
+  try {
+    const endpoint =
+      `${BIGDATACLOUD_REVERSE}?latitude=${encodeURIComponent(lat)}` +
+      `&longitude=${encodeURIComponent(lon)}` +
+      `&localityLanguage=${encodeURIComponent(localityLanguage)}`;
+    const response = await fetch(endpoint, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    });
+    if (!response.ok) return '';
+    const payload = await response.json();
+    return cleanSingleLine(payload && (payload.city || payload.locality)).slice(0, MAX_CLUB_CITY);
+  } catch (err) {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function reverseGeocode(request) {
+  const url = new URL(request.url);
+  const lat = Number(url.searchParams.get('lat'));
+  const lon = Number(url.searchParams.get('lon'));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    return fail(400, 'invalid_coordinates', 'Provide a valid latitude and longitude.');
+  }
+
+  const requested = String(url.searchParams.get('lang') || 'en').trim();
+  const lang = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(requested) ? requested : 'en';
+  let city = await fetchReverseCity(lat, lon, lang);
+  let cityEn = city;
+  if (!/^en\b/i.test(lang)) {
+    cityEn = await fetchReverseCity(lat, lon, 'en');
+    if (!city) city = cityEn;
+  }
+  return json(200, { city, cityEn: cityEn || city });
 }
 
 /* --------------------------------------------------------------- settings */

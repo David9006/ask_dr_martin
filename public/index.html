@@ -165,10 +165,19 @@
 
   <section class="tab-panel" id="panel-clubs" role="tabpanel" aria-labelledby="tab-clubs" tabindex="0" hidden>
     <div class="card panel-card">
-      <h2>Clubs near you</h2>
-      <p class="panel-lead">Train with other people — it is the easiest way to keep running. Pick a club, turn up, and Dr. Martin will see you at the finish line.</p>
+      <div class="panel-head">
+        <div>
+          <h2>Clubs near you</h2>
+          <p class="panel-lead">Train with other people — it is the easiest way to keep running. Clubs in your city come first; if we cannot get your location, online clubs are shown first.</p>
+        </div>
+        <button class="btn primary" type="button" id="open-create-club">Create a club</button>
+      </div>
+      <div class="club-location" id="club-location" aria-live="polite">
+        <span id="club-location-text">Use your location to see clubs in your city first.</span>
+        <button class="btn ghost small" type="button" id="club-locate">Use my location</button>
+      </div>
       <div class="grid-3" id="clubs-grid"></div>
-      <p class="panel-note">Joining a club needs an account — log in at the top of the page and we will use it to register you.</p>
+      <p class="panel-note">Anyone signed in can create a club — it appears here right away, with no review step. Joining a club needs an account too; log in at the top of the page and we will use it to register you.</p>
     </div>
   </section>
 
@@ -245,6 +254,74 @@
       <div class="modal-actions">
         <button type="button" class="btn ghost" id="clear-key">Clear key</button>
         <button type="submit" class="btn primary">Save settings</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="club-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="club-modal-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close create club">&times;</button>
+    <h2 id="club-modal-title">Create a club</h2>
+    <p class="modal-lead">Any signed-in reader can start a club; it is listed straight away. Tell people which city you meet in, or make it fully online.</p>
+
+    <form id="club-form" novalidate>
+      <div class="form-row">
+        <label for="club-name">Club name</label>
+        <input id="club-name" name="name" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Sunday Morning Runners">
+      </div>
+
+      <fieldset class="form-row club-mode-field">
+        <legend>Where does the club meet?</legend>
+        <div class="club-mode-options">
+          <label class="club-mode-option">
+            <input type="radio" name="club-mode" value="in_person" checked>
+            <span><strong>In a city</strong><small>Members meet in one city.</small></span>
+          </label>
+          <label class="club-mode-option">
+            <input type="radio" name="club-mode" value="online">
+            <span><strong>Fully online</strong><small>No city needed — members join remotely.</small></span>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="form-row" id="club-city-row">
+        <label for="club-city">City</label>
+        <input id="club-city" name="city" type="text" maxlength="80" autocomplete="off" placeholder="e.g. London">
+        <p class="form-hint">City-level only — e.g. London, not a street or postcode. This is how readers in that city find your club first.</p>
+      </div>
+
+      <div class="form-row">
+        <label for="club-level">Level</label>
+        <select id="club-level" name="level">
+          <option value="All levels">All levels</option>
+          <option value="Beginner friendly">Beginner friendly</option>
+          <option value="Intermediate">Intermediate</option>
+          <option value="Advanced">Advanced</option>
+        </select>
+      </div>
+
+      <div class="form-row">
+        <label for="club-schedule">When <span class="label-note">(optional)</span></label>
+        <input id="club-schedule" name="schedule" type="text" maxlength="120" autocomplete="off" placeholder="e.g. Tue &amp; Thu · 18:30">
+      </div>
+
+      <div class="form-row">
+        <label for="club-place" id="club-place-label">Meeting point <span class="label-note">(optional)</span></label>
+        <input id="club-place" name="place" type="text" maxlength="160" autocomplete="off" placeholder="e.g. Riverside Park, north gate">
+      </div>
+
+      <div class="form-row">
+        <label for="club-blurb">Description <span class="label-note">(optional)</span></label>
+        <textarea id="club-blurb" name="blurb" rows="3" maxlength="600" placeholder="What should new members expect?"></textarea>
+      </div>
+
+      <p class="form-error" id="club-form-error" role="alert" hidden></p>
+
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-close-modal>Cancel</button>
+        <button type="submit" class="btn primary" id="club-submit">Create club</button>
       </div>
     </form>
   </div>

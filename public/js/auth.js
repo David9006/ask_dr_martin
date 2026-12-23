@@ -182,6 +182,35 @@
     return request('/api/answers/' + encodeURIComponent(id), { method: 'DELETE' });
   }
 
+  function listClubs() {
+    return request('/api/clubs').then(function (payload) {
+      return payload.clubs || [];
+    });
+  }
+
+  function createClub(club) {
+    return request('/api/clubs', { method: 'POST', body: club }).then(function (payload) {
+      return payload.club || null;
+    });
+  }
+
+  function reverseGeocode(latitude, longitude) {
+    var language = '';
+    try {
+      language = String(navigator.language || '').slice(0, 16);
+    } catch (err) {
+      language = '';
+    }
+    var query = '?lat=' + encodeURIComponent(latitude) + '&lon=' + encodeURIComponent(longitude);
+    if (language) query += '&lang=' + encodeURIComponent(language);
+    return request('/api/geo/reverse' + query).then(function (payload) {
+      return {
+        city: payload.city || '',
+        cityEn: payload.cityEn || payload.city || ''
+      };
+    });
+  }
+
   function getSettings() {
     return request('/api/settings').then(function (payload) {
       return payload.settings || null;
@@ -216,6 +245,9 @@
     saveAnswer: saveAnswer,
     saveGuidelines: saveGuidelines,
     deleteAnswer: deleteAnswer,
+    listClubs: listClubs,
+    createClub: createClub,
+    reverseGeocode: reverseGeocode,
     getSettings: getSettings,
     saveSettings: saveSettings
   };
