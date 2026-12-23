@@ -213,7 +213,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | `DELETE /api/answers/:id` | 是 | 删除自己保存的问题：成功返回 200 `{ok:true, id}`；未登录 401、不是自己的问题 403 `forbidden`、不存在 404 `answer_not_found` |
 | `GET /api/clubs` | 否（公开） | 所有读者创建的 club（内置示例 club 在 `public/js/data.js`，不在此接口）：`{clubs:[{id,name,mode,city,level,schedule,place,blurb,author,mine,createdAt}]}`；`mode` 为 `in_person` 或 `online`，`mine` 表示当前登录用户是否创建者 |
 | `POST /api/clubs` | 是 | `{name, mode, city?, level?, schedule?, place?, blurb?}`：`name` 3–80 字符；`mode` 必须是 `in_person` 或 `online`；`in_person` 时 `city` 必填（2–80 字符，精确到城市），`online` 忽略 `city`；`level` 为 `All levels` / `Beginner friendly` / `Intermediate` / `Advanced`（默认 `All levels`）；`schedule` ≤120、`place` ≤160、`blurb` ≤600。创建后立即公开返回 201 `{club}`，无审核；未登录 401 `invalid_session` |
-| `GET /api/geo/reverse` | 否（公开） | `?lat=纬度&lon=经度&lang=语言`，返回 `{city, cityEn}`。服务端调用 BigDataCloud 反向地理编码（非英文语言会同时查英文城市名作别名）；坐标非法返回 400 `invalid_coordinates`；查询失败返回空 `city`，前端回退为优先线上 club |
+| `GET /api/geo/reverse` | 否（公开） | `?lat=纬度&lon=经度&lang=语言`，返回 `{city, cityEn}`。服务端调用 BigDataCloud 反向地理编码（失败时回退 Photon；非英文语言会同时查英文城市名作别名）；坐标非法返回 400 `invalid_coordinates`；查询失败返回空 `city`，前端回退为优先线上 club |
 | `GET /api/settings` | 是 | `{settings: {baseUrl, model, apiKey} 或 null, encrypted: boolean}`；`apiKey` 为解密后的值（仅返回给本人） |
 | `POST /api/settings` | 是 | `{baseUrl, model, apiKey}`：baseUrl 为 http(s) 且 ≤300 字符、model ≤120、apiKey ≤400；按 `user_id` upsert 后返回 `{settings, encrypted}` |
 | `GET /api/health` | 否 | `{ok:true}` |
@@ -366,7 +366,7 @@ npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
 - 登录限流是每个 Worker isolate 内存里的计数，不是全局精确限流。
 - 会话令牌和未登录时的 AI key 存在浏览器 `localStorage`；登录后 AI key 由服务器保管并以加密形式存 D1（未配置 `SETTINGS_KEY` 时为明文），浏览器需要拿到解密后的 key 直连服务商。
 - Club 没有审核、编辑或删除流程：任何登录用户都可以立即创建并公开显示；`Join this club` 仍是演示交互，不会写入服务器。
-- 定位功能需要浏览器授权，且只在 HTTPS 或 localhost 下可用；反向地理编码依赖第三方 BigDataCloud（会把坐标发送给它），外网不可用时按“无法获取位置”处理，优先显示线上 club。
+- 定位功能需要浏览器授权，且只在 HTTPS 或 localhost 下可用；反向地理编码依赖第三方 BigDataCloud（失败时回退 Photon；会把坐标发送给它们），外网不可用时按“无法获取位置”处理，优先显示线上 club。
 - 城市匹配基于城市名称（含本地语言与英文别名）而非行政区划 ID，不同译名可能无法匹配。
 - 没有自动化测试，只有手工验证流程。
 
@@ -577,7 +577,7 @@ Authenticated endpoints take `Authorization: Bearer <token>`. Request bodies are
 | `DELETE /api/answers/:id` | yes | Deletes one of the caller's own questions: 200 `{ok:true, id}`; 401 when signed out, 403 `forbidden` for someone else's question, 404 `answer_not_found` when missing |
 | `GET /api/clubs` | no (public) | Reader-created clubs (sample clubs live in `public/js/data.js` and are not returned here): `{clubs:[{id,name,mode,city,level,schedule,place,blurb,author,mine,createdAt}]}`; `mode` is `in_person` or `online`, `mine` marks the caller's own clubs |
 | `POST /api/clubs` | yes | `{name, mode, city?, level?, schedule?, place?, blurb?}`: `name` 3–80 chars; `mode` must be `in_person` or `online`; `in_person` requires `city` (2–80 chars, city-level), `online` ignores `city`; `level` must be `All levels` / `Beginner friendly` / `Intermediate` / `Advanced` (default `All levels`); `schedule` ≤120, `place` ≤160, `blurb` ≤600. Publishes immediately with no review and returns 201 `{club}`; 401 `invalid_session` when signed out |
-| `GET /api/geo/reverse` | no (public) | `?lat=...&lon=...&lang=...` returns `{city, cityEn}`. The server calls BigDataCloud reverse geocoding (non-English languages also look up the English city name as an alias); invalid coordinates return 400 `invalid_coordinates`; lookup failures return an empty `city`, so the client falls back to online-first ordering |
+| `GET /api/geo/reverse` | no (public) | `?lat=...&lon=...&lang=...` returns `{city, cityEn}`. The server calls BigDataCloud reverse geocoding (falling back to Photon on failure; non-English languages also look up the English city name as an alias); invalid coordinates return 400 `invalid_coordinates`; lookup failures return an empty `city`, so the client falls back to online-first ordering |
 | `GET /api/settings` | yes | `{settings: {baseUrl, model, apiKey} or null, encrypted: boolean}`; `apiKey` is decrypted and returned only to the owner |
 | `POST /api/settings` | yes | `{baseUrl, model, apiKey}`: http(s) base URL ≤300 chars, model ≤120, api key ≤400; upserts by `user_id` and returns `{settings, encrypted}` |
 | `GET /api/health` | no | `{ok:true}` |
@@ -730,6 +730,6 @@ Other notes:
 - Login throttling is an in-memory counter per Worker isolate, not a precise global rate limit.
 - Session tokens and signed-out AI keys live in `localStorage`; signed-in AI keys are held by the server in encrypted form in D1 (plaintext without `SETTINGS_KEY`), and the browser receives the decrypted key to call the provider directly.
 - Clubs have no review, edit or delete flow: any signed-in user can publish one immediately; `Join this club` is still a demo and is not persisted server-side.
-- Geolocation needs browser permission and only works on HTTPS or localhost; reverse geocoding uses the third-party BigDataCloud service (coordinates are sent to it). If outbound network access fails, the app treats location as unavailable and shows online clubs first.
+- Geolocation needs browser permission and only works on HTTPS or localhost; reverse geocoding uses the third-party BigDataCloud service with Photon as a fallback (coordinates are sent to them). If outbound network access fails, the app treats location as unavailable and shows online clubs first.
 - City matching compares names (localised and English aliases), not administrative IDs, so different translations of the same city may not match.
 - No automated tests; verification is a manual checklist.

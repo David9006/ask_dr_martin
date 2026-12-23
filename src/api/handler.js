@@ -722,27 +722,38 @@ async function createClub(request, db) {
 
 const GEOCODE_TIMEOUT_MS = 5500;
 const BIGDATACLOUD_REVERSE = 'https://api.bigdatacloud.net/data/reverse-geocode-client';
+const PHOTON_REVERSE = 'https://photon.komoot.io/reverse';
 
-async function fetchReverseCity(lat, lon, localityLanguage) {
+async function fetchJsonWithTimeout(endpoint, options) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GEOCODE_TIMEOUT_MS);
   try {
-    const endpoint =
-      `${BIGDATACLOUD_REVERSE}?latitude=${encodeURIComponent(lat)}` +
-      `&longitude=${encodeURIComponent(lon)}` +
-      `&localityLanguage=${encodeURIComponent(localityLanguage)}`;
-    const response = await fetch(endpoint, {
-      headers: { Accept: 'application/json' },
-      signal: controller.signal
-    });
-    if (!response.ok) return '';
-    const payload = await response.json();
-    return cleanSingleLine(payload && (payload.city || payload.locality)).slice(0, MAX_CLUB_CITY);
+    const response = await fetch(endpoint, { ...options, signal: controller.signal });
+    if (!response.ok) return null;
+    return await response.json();
   } catch (err) {
-    return '';
+    return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchReverseCity(lat, lon, localityLanguage) {
+  const endpoint =
+    `${BIGDATACLOUD_REVERSE}?latitude=${encodeURIComponent(lat)}` +
+    `&longitude=${encodeURIComponent(lon)}` +
+    `&localityLanguage=${encodeURIComponent(localityLanguage)}`;
+  const payload = await fetchJsonWithTimeout(endpoint, { headers: { Accept: 'application/json' } });
+  return cleanSingleLine(payload && (payload.city || payload.locality)).slice(0, MAX_CLUB_CITY);
+}
+
+async function fetchPhotonCity(lat, lon) {
+  const endpoint =
+    `${PHOTON_REVERSE}?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&lang=en`;
+  const payload = await fetchJsonWithTimeout(endpoint, { headers: { Accept: 'application/json' } });
+  const feature = payload && Array.isArray(payload.features) ? payload.features[0] : null;
+  const props = feature && feature.properties ? feature.properties : null;
+  return cleanSingleLine(props && (props.city || props.locality || props.district)).slice(0, MAX_CLUB_CITY);
 }
 
 async function reverseGeocode(request) {
@@ -756,10 +767,13 @@ async function reverseGeocode(request) {
   const requested = String(url.searchParams.get('lang') || 'en').trim();
   const lang = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(requested) ? requested : 'en';
   let city = await fetchReverseCity(lat, lon, lang);
-  let cityEn = city;
-  if (!/^en\b/i.test(lang)) {
-    cityEn = await fetchReverseCity(lat, lon, 'en');
-    if (!city) city = cityEn;
+  let cityEn = /^en\b/i.test(lang) ? city : await fetchReverseCity(lat, lon, 'en');
+  if (!city) {
+    const fallback = await fetchPhotonCity(lat, lon);
+    if (fallback) {
+      city = fallback;
+      if (!cityEn) cityEn = fallback;
+    }
   }
   return json(200, { city, cityEn: cityEn || city });
 }
