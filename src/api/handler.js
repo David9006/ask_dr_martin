@@ -94,6 +94,8 @@ export async function handleApi(request, env, options = {}) {
         return await logout(request, db);
       case 'GET /auth/me':
         return await me(request, db);
+      case 'PUT /auth/account':
+        return await updateAccount(request, db);
       case 'GET /questions':
         return await listPublicQuestions(request, db);
       case 'GET /questions/lookup':
@@ -276,6 +278,97 @@ async function me(request, db) {
   const user = await currentUser(request, db);
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
   return json(200, { user: { id: user.id, email: user.email, username: user.username, createdAt: user.createdAt } });
+}
+
+async function updateAccount(request, db) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  const body = await readJson(request);
+  const row = await db
+    .prepare('SELECT id, email, username, password_hash, created_at FROM users WHERE id = ?')
+    .bind(user.id)
+    .first();
+  if (!row) return fail(401, 'invalid_session', 'Please log in again.');
+
+  const nextUsername = body.username === undefined ? row.username : String(body.username || '').trim();
+  const nextEmail = body.email === undefined ? normalizeEmail(row.email) : normalizeEmail(body.email);
+  const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+
+  if (!USERNAME_RE.test(nextUsername)) {
+    return fail(400, 'invalid_username', 'Use 3 to 20 letters, numbers, dots, dashes or underscores.');
+  }
+  if (!isEmail(nextEmail)) return fail(400, 'invalid_email', 'Enter a valid email address.');
+  if (newPassword && (newPassword.length < 8 || newPassword.length > 200)) {
+    return fail(400, 'invalid_password', 'Use a password with at least 8 characters.');
+  }
+
+  const usernameChanged = nextUsername !== String(row.username);
+  const emailChanged = nextEmail !== normalizeEmail(row.email);
+  const passwordChanged = Boolean(newPassword);
+
+  if (usernameChanged) {
+    const taken = await db
+      .prepare('SELECT id FROM users WHERE username = ? AND id != ?')
+      .bind(nextUsername, row.id)
+      .first();
+    if (taken) return fail(409, 'username_taken', 'That username is taken. Try another one.');
+  }
+  if (emailChanged) {
+    const taken = await db
+      .prepare('SELECT id FROM users WHERE email = ? AND id != ?')
+      .bind(nextEmail, row.id)
+      .first();
+    if (taken) return fail(409, 'email_taken', 'That email is already registered.');
+  }
+
+  const needsPassword = emailChanged || passwordChanged;
+  if (needsPassword) {
+    if (!currentPassword) {
+      return fail(
+        400,
+        'current_password_required',
+        emailChanged
+          ? 'Enter your current password to change your email.'
+          : 'Enter your current password to change your password.'
+      );
+    }
+    const valid = await verifyPassword(currentPassword, row.password_hash);
+    if (!valid) return fail(400, 'invalid_current_password', 'Current password is incorrect.');
+  }
+
+  let passwordHash = row.password_hash;
+  if (passwordChanged) passwordHash = await hashPassword(newPassword);
+
+  try {
+    await db
+      .prepare('UPDATE users SET email = ?, username = ?, password_hash = ? WHERE id = ?')
+      .bind(nextEmail, nextUsername, passwordHash, row.id)
+      .run();
+  } catch (err) {
+    if (/UNIQUE/i.test(String(err && err.message))) {
+      const message = String(err.message);
+      if (/email/i.test(message)) return fail(409, 'email_taken', 'That email is already registered.');
+      if (/username/i.test(message)) return fail(409, 'username_taken', 'That username is taken. Try another one.');
+      return fail(409, 'account_conflict', 'That email or username is already taken.');
+    }
+    throw err;
+  }
+
+  if (passwordChanged) {
+    // Keep the current device signed in; other sessions use the old password.
+    await db
+      .prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?')
+      .bind(row.id, user.tokenHash)
+      .run();
+  }
+
+  const updated = await db
+    .prepare('SELECT id, email, username, created_at FROM users WHERE id = ?')
+    .bind(row.id)
+    .first();
+  return json(200, { user: publicUser(updated), passwordChanged });
 }
 
 /* ---------------------------------------------------------------- answers */

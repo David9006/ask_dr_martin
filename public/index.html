@@ -63,7 +63,7 @@
         <button class="sub-save" type="button" id="auth-logout">Log out</button>
       </div>
 
-      <button class="gear" id="open-settings" type="button" title="AI settings" aria-label="Open AI settings">
+      <button class="gear" id="open-settings" type="button" title="User settings" aria-label="Open user settings">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z" fill="none" stroke="currentColor" stroke-width="1.8"/>
           <path d="M19.4 13.6a7.9 7.9 0 0 0 0-3.2l2-1.2-2-3.4-2.2 1a7.8 7.8 0 0 0-2.7-1.6L14.2 2h-4l-.3 2.2A7.8 7.8 0 0 0 7.2 5.8l-2.2-1-2 3.4 2 1.2a7.9 7.9 0 0 0 0 3.2l-2 1.2 2 3.4 2.2-1a7.8 7.8 0 0 0 2.7 1.6l.3 2.2h4l.3-2.2a7.8 7.8 0 0 0 2.7-1.6l2.2 1 2-3.4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
@@ -230,32 +230,76 @@
 <div class="modal" id="settings-modal" hidden>
   <div class="modal-backdrop" data-close-modal></div>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-    <button class="modal-close" type="button" data-close-modal aria-label="Close AI settings">&times;</button>
-    <h2 id="settings-title">AI settings</h2>
-    <p class="modal-lead">New questions are answered by an OpenAI-compatible chat service. The key is kept in this browser's local storage and sent only to the endpoint below.</p>
+    <button class="modal-close" type="button" data-close-modal aria-label="Close user settings">&times;</button>
+    <h2 id="settings-title">User settings</h2>
+    <p class="modal-lead">Manage your account details and the OpenAI-compatible chat service Dr. Martin uses to answer new questions.</p>
 
-    <form id="settings-form" novalidate>
-      <div class="form-row">
-        <label for="ai-base">Endpoint base URL</label>
-        <input id="ai-base" name="baseUrl" type="url" spellcheck="false" placeholder="https://api.openai.com/v1">
+    <div class="settings-tabs" role="tablist" aria-label="User settings sections">
+      <button type="button" class="settings-tab" id="settings-tab-account" role="tab" aria-selected="true" aria-controls="settings-panel-account" data-settings-tab="account">Account</button>
+      <button type="button" class="settings-tab" id="settings-tab-ai" role="tab" aria-selected="false" aria-controls="settings-panel-ai" data-settings-tab="ai" tabindex="-1">AI &amp; API key</button>
+    </div>
+
+    <div class="settings-panel" id="settings-panel-account" role="tabpanel" aria-labelledby="settings-tab-account">
+      <div class="notice" id="account-signed-out" hidden>
+        <strong class="notice-title">Sign in to manage your account</strong>
+        <span>Log in or sign up at the top of the page to change your username, email or password.</span>
       </div>
-      <div class="form-row">
-        <label for="ai-model">Model</label>
-        <input id="ai-model" name="model" type="text" spellcheck="false" placeholder="gpt-4o-mini">
-      </div>
-      <div class="form-row">
-        <label for="ai-key">API key</label>
-        <div class="key-row">
-          <input id="ai-key" name="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-...">
-          <button type="button" class="btn ghost small" id="toggle-key" aria-pressed="false">Show</button>
+      <form id="account-form" novalidate>
+        <div class="form-row">
+          <label for="account-username">Username</label>
+          <input id="account-username" name="username" type="text" autocomplete="username" spellcheck="false" maxlength="20" placeholder="runner_42">
+          <p class="form-hint">3–20 letters, numbers, dots, dashes or underscores. Shown on your questions and clubs.</p>
         </div>
-      </div>
-      <p class="form-hint" id="settings-hint">The endpoint must allow cross-origin requests (CORS) from this page. Nothing is sent anywhere until you ask a question.</p>
-      <div class="modal-actions">
-        <button type="button" class="btn ghost" id="clear-key">Clear key</button>
-        <button type="submit" class="btn primary">Save settings</button>
-      </div>
-    </form>
+        <div class="form-row">
+          <label for="account-email">Email</label>
+          <input id="account-email" name="email" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com">
+          <p class="form-hint">Changing your email requires your current password.</p>
+        </div>
+        <div class="form-row">
+          <label for="account-current-password">Current password</label>
+          <input id="account-current-password" name="currentPassword" type="password" autocomplete="current-password" placeholder="Required to change email or password">
+        </div>
+        <div class="form-row">
+          <label for="account-new-password">New password <span class="label-note">(optional)</span></label>
+          <input id="account-new-password" name="newPassword" type="password" autocomplete="new-password" placeholder="At least 8 characters">
+        </div>
+        <div class="form-row">
+          <label for="account-new-password2">Repeat new password</label>
+          <input id="account-new-password2" name="newPassword2" type="password" autocomplete="new-password" placeholder="Repeat new password">
+        </div>
+        <p class="form-error" id="account-form-error" role="alert" hidden></p>
+        <p class="form-hint">Leave the password fields blank to keep your current password. Changing your password signs out your other devices.</p>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" id="account-reset">Reset</button>
+          <button type="submit" class="btn primary" id="account-save">Save account</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="settings-panel" id="settings-panel-ai" role="tabpanel" aria-labelledby="settings-tab-ai" hidden>
+      <form id="settings-form" novalidate>
+        <div class="form-row">
+          <label for="ai-base">Endpoint base URL</label>
+          <input id="ai-base" name="baseUrl" type="url" spellcheck="false" placeholder="https://api.openai.com/v1">
+        </div>
+        <div class="form-row">
+          <label for="ai-model">Model</label>
+          <input id="ai-model" name="model" type="text" spellcheck="false" placeholder="gpt-4o-mini">
+        </div>
+        <div class="form-row">
+          <label for="ai-key">API key</label>
+          <div class="key-row">
+            <input id="ai-key" name="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-...">
+            <button type="button" class="btn ghost small" id="toggle-key" aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <p class="form-hint" id="settings-hint">The endpoint must allow cross-origin requests (CORS) from this page. Nothing is sent anywhere until you ask a question.</p>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" id="clear-key">Clear key</button>
+          <button type="submit" class="btn primary" id="ai-save">Save AI settings</button>
+        </div>
+      </form>
+    </div>
   </div>
 </div>
 

@@ -18,7 +18,7 @@
 
 | 区域 | 能做什么 |
 | --- | --- |
-| 顶栏 | 五个标签页 **HOME / CLUBS / NEWS / SERVICES / Q&A**，支持鼠标、键盘 `←` `→` `Home` `End` 以及 `#qa` 这样的 hash 深链接；右侧是账户表单和 ⚙ AI settings |
+| 顶栏 | 五个标签页 **HOME / CLUBS / NEWS / SERVICES / Q&A**，支持鼠标、键盘 `←` `→` `Home` `End` 以及 `#qa` 这样的 hash 深链接；右侧是账户表单和 ⚙ User settings |
 | HOME | 医生简介、Answers on file / Clubs / Services 实时统计、Latest answer 卡片、四个入口卡片、最新两条新闻 |
 | CLUBS | 示例俱乐部 + 用户创建的 club；支持按定位优先显示同城 club，登录后可创建自己的 club（无需审核） |
 | NEWS | 诊所时间、社区活动等示例新闻 |
@@ -39,15 +39,15 @@ npm start
 
 需要 Node.js 22.5 或更高版本。运行 `npm start` 不需要先 `npm install`：项目没有 npm 依赖，前端第三方库已放在 `public/vendor/`。
 
-不登录也能浏览全部标签页、阅读内置归档问答；提问前需要在 ⚙ **AI settings** 里配置 OpenAI 兼容的 endpoint、模型和 API key。
+不登录也能浏览全部标签页、阅读内置归档问答；提问前需要在 ⚙ **User settings** 的 **AI & API key** 标签里配置 OpenAI 兼容的 endpoint、模型和 API key。
 
 #### 提问与回答
 
 1. 在顶部横幅输入问题，点 `find`（或按回车），页面切到 **Q&A**。
 2. **重复的问题**：如果此前已经回答过相同问题（只忽略标点、空格和大小写差异）——无论来自其他用户、你自己、本机记录还是内置归档——会直接显示先前的回答，不会调用 AI，也不会把这次提问重复加入公开 Q&A 列表。
-3. **没有配置 API key**：如果问题和内置归档问答匹配，直接显示归档回答；否则提示去 AI settings 配置。
+3. **没有配置 API key**：如果问题和内置归档问答匹配，直接显示归档回答；否则提示去 User settings 配置。
 4. **已配置**：浏览器直接请求 `POST {baseUrl}/chat/completions`（OpenAI 兼容接口），携带 Dr. Martin 的 system prompt 和当前用户名（开场会变成 `Hi <用户名>,`）。等待时显示 “Dr. Martin is reading your question…”，45 秒超时。
-5. 出错时会区分：key 被拒绝（401/403）、endpoint 或模型不存在（404）、限流（429）、网络 / CORS 失败、超时、空回答；并提供「重试」「Open AI settings」「查看归档回答」等操作。
+5. 出错时会区分：key 被拒绝（401/403）、endpoint 或模型不存在（404）、限流（429）、网络 / CORS 失败、超时、空回答；并提供「重试」「Open user settings」「查看归档回答」等操作。
 6. 回答成功且已登录：自动存进账号（`POST /api/answers`）；未登录：只保存在当前浏览器的 `localStorage`（最多 20 条）。报错、取消以及仅命中归档的回答都不会保存。
 
 **回答支持 Markdown 和 KaTeX 数学公式**（显示前会清洗，详见贡献者指南）：
@@ -73,15 +73,19 @@ npm start
 - 点 `Sign Up`：按 **Email → Username → Password → Repeat Password** 填写，再点一次 `Sign Up` 完成注册。用户名 3–20 位字母、数字、`.`、`_`、`-`，全站唯一（不区分大小写），会显示在 Q&A 的作者名和 Dr. Martin 的问候语里。
 - 点 `Login`：只用 **Email + Password**（密码至少 8 位）；用户名不能用来登录。
 - 登录后顶栏显示 `Hi, 用户名` 和 `Log out`；会话保存在浏览器 `localStorage`，30 天过期。
+- **修改账户**：点顶栏 ⚙ 打开 **User settings** 的 **Account** 标签，可以修改用户名、邮箱和密码。修改用户名不需要密码；修改邮箱或设置新密码需要输入当前密码。修改密码后当前设备保持登录，其他设备的会话会失效。系统没有邮件服务，修改邮箱不会验证新地址，之后请用新邮箱登录。
 - 注册目前**不需要**邮箱验证码，也还没有找回密码流程。
 - 同一账号保存的回答会一直在 Q&A 里；换浏览器登录同一账号也能看到，自己的条目显示为 `You · 日期`。
 - **删除自己的问题**：打开自己保存的问题（Q&A 列表或首页 “Latest answer”），点 `Delete question`，在确认弹窗里确认即可。只有提问者本人能删除，删除后该问题会从公开 Q&A 中移除；内置归档不能删除。未登录时保存在本机的记录也可以删除，但只从当前浏览器移除。
 
 > **Q&A 是公开的**：`GET /api/questions` 汇总所有已登录用户被回答过的问题，任何访客（包括未登录）都能看到问题、回答和提问者的**用户名**。回答开头的 `Hi <名字>,` 只对提问者自己显示，别人看到的是去掉称呼后的正文。未登录用户的本机历史不会进入公共列表。如果不希望这些内容公开，可在 `src/api/handler.js` 中给 `/questions` 加鉴权或移除该路由。
 
-#### AI 设置
+#### User settings
 
-点顶栏右侧的 ⚙ 打开 **AI settings**：
+点顶栏右侧的 ⚙ 打开 **User settings**，弹窗分两个标签：
+
+- **Account**（登录后可用）：修改用户名、邮箱和密码。修改用户名不需要当前密码；修改邮箱或设置新密码需要填写 `Current password`；新密码至少 8 位并重复输入。密码修改后其他设备会被登出，当前设备保持登录。未登录时该标签只显示登录提示。
+- **AI & API key**：配置回答新问题所用的 OpenAI 兼容服务。
 
 | 字段 | 说明 |
 | --- | --- |
@@ -98,7 +102,7 @@ npm start
 
 | 现象 | 处理 |
 | --- | --- |
-| 提示 “AI answers need a key” | 点 ⚙ 填入 endpoint、模型和 API key 并保存 |
+| 提示 “AI answers need a key” | 点 ⚙ 打开 **User settings** → **AI & API key**，填入 endpoint、模型和 API key 并保存 |
 | 提示网络错误 / CORS | 确认 endpoint 地址正确、服务商允许跨域，或换一个支持浏览器 CORS 的服务 |
 | 提示 endpoint or model not found | 检查 Base URL（通常以 `/v1` 结尾）和模型名 |
 | 看不到刚问过的回答 | 登录后才会保存到账号；未登录只存在当前浏览器，且最多 20 条 |
@@ -206,6 +210,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | `POST /api/auth/login` | 否 | `{email, password}`（不接受用户名）→ 200，响应同上。同一 IP + 邮箱 15 分钟内失败 8 次后返回 429 `too_many_attempts`（按 isolate 计数，尽力而为） |
 | `POST /api/auth/logout` | 可选 | 删除当前会话，返回 `{ok:true}` |
 | `GET /api/auth/me` | 是 | `{user}`；令牌无效或过期返回 401 `invalid_session` |
+| `PUT /api/auth/account` | 是 | 更新本人账户：`{username?, email?, currentPassword?, newPassword?}`。用户名/邮箱规则同注册；修改邮箱或设置新密码时必须提供正确的 `currentPassword`，新密码 8–200 字符。成功返回 200 `{user, passwordChanged}`；当前会话保持有效，修改密码会删除该用户的其他会话。错误：400 `invalid_username` / `invalid_email` / `invalid_password` / `current_password_required` / `invalid_current_password`，409 `username_taken` / `email_taken` |
 | `GET /api/questions` | 否（公开） | 所有用户被回答过的问题。`?limit=`（1–100，默认 50）`&offset=`（默认 0）。返回 `{questions:[{id,question,answer,author,mine,guidelines,createdAt}], total, limit, offset}`；带令牌时 `mine` 标出本人条目，别人的回答会去掉开头的 `Hi <名字>,` 问候语 |
 | `GET /api/questions/lookup` | 否（公开） | `?question=...` 按归一化规则（忽略标点、空格和大小写）查找已存在的问题，返回 `{question: {id,question,answer,author,mine,guidelines,createdAt} 或 null}` |
 | `GET /api/answers` | 是 | 当前用户自己的问答：`{answers:[{id,question,answer,guidelines,createdAt}]}`（Q&A 页面现在用 `/api/questions`） |
@@ -263,6 +268,8 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | `adm.qa.history` | 未登录时的本机问答（最多 20 条） |
 | `adm.api.base` | （可选）覆盖 API 地址；`window.ADM_API_BASE` 优先级更高 |
 
+**User settings**：`#settings-modal` 内含 **Account** 与 **AI & API key** 两个面板；`openSettings(preferredTab)` 根据登录状态默认打开 Account（未登录默认 AI & API key），`fillAccountForm()` 回填当前用户名/邮箱并清空密码输入框，提交时调用 `ADM.auth.updateAccount()` → `PUT /api/auth/account`；成功后 `persist()` 更新本地会话并触发 `applyAccount()` 刷新顶栏、Q&A 与 clubs，同时清空密码字段。AI 部分沿用 `ai.saveSettings()` 与 `GET/POST /api/settings`；Q&A 里的 `Open user settings` 快捷按钮通过 `openSettings('ai')` 直接打开 AI 标签。
+
 **答案渲染管线**（`public/js/markdown.js`）：
 
 1. 先把结尾 `Best Regards,\nDr. Martin` 之类的署名拆成独立段落；
@@ -289,7 +296,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 - 新接口：在 `src/api/handler.js` 的 `switch (route)` 中添加路由和 handler，校验输入并返回 `json` / `fail`，同时更新本 README 的 API 表。
 - 新页面功能：优先改 `public/js/data.js`（纯数据）和 `app.js`（视图）；样式集中在 `styles.css`。
 - 不提交密钥：`.dev.vars`、`.env*`、`server/data/`、`*.db`、`*.log`、`.wrangler/` 均在 `.gitignore` 中；代码里不要硬编码 key。
-- **目前没有自动化测试套件**。提交前至少手工验证：注册/登录/登出、设置保存（登录后加密 / 未登录本机）、提问（有 key / 无 key / 取消 / 超时）、公开列表翻页、Create a club（城市必填 / 完全线上 / 未登录提示）、编辑/删除自己的 club（非本人不可操作）、定位排序（同城优先 / 拒绝定位时线上优先）、Markdown 表格/代码/`$...$`/`\ce{}`、恶意 HTML 被清洗、移动端无横向溢出。
+- **目前没有自动化测试套件**。提交前至少手工验证：注册/登录/登出、设置保存（登录后加密 / 未登录本机）、提问（有 key / 无 key / 取消 / 超时）、公开列表翻页、Create a club（城市必填 / 完全线上 / 未登录提示）、编辑/删除自己的 club（非本人不可操作）、User settings（改用户名 / 改邮箱需当前密码 / 改密码后其他会话失效 / 改 API key）、定位排序（同城优先 / 拒绝定位时线上优先）、Markdown 表格/代码/`$...$`/`\ce{}`、恶意 HTML 被清洗、移动端无横向溢出。
 
 #### 部署到 Cloudflare Pages
 
@@ -340,7 +347,7 @@ npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
 | `no such table: xxx` | 本地/远端搞混了，或改了 schema 没重新应用；远端跑 `npm run db:init` |
 | `{"error":{"code":"schema_missing"}}` | 同上，按 message 里的命令执行 |
 | 静态页面 404 | Pages 的 Build output directory 不是 `public` |
-| 保存 AI 设置返回 500 | 查看 Pages 日志；多数是远端 D1 缺表，跑 `npm run db:init` |
+| 保存设置返回 500 | 查看 Pages 日志；多数是远端 D1 缺表，跑 `npm run db:init` |
 | 登录一直 401 | 密码哈希只支持 `pbkdf2`；旧的 scrypt 本地库需要重建（删除本地 DB） |
 
 #### 发布到 GitHub 之前
@@ -364,7 +371,7 @@ npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
 
 #### 已知限制
 
-- 没有邮箱验证、找回密码或多因素认证；用户名不可修改。
+- 没有邮箱验证、找回密码或多因素认证；修改邮箱不会验证新地址所有权（没有邮件服务）。
 - `GET /api/questions` 是公开的，Q&A 会向所有人显示提问者用户名、问题和回答。
 - 登录限流是每个 Worker isolate 内存里的计数，不是全局精确限流。
 - 会话令牌和未登录时的 AI key 存在浏览器 `localStorage`；登录后 AI key 由服务器保管并以加密形式存 D1（未配置 `SETTINGS_KEY` 时为明文），浏览器需要拿到解密后的 key 直连服务商。
@@ -385,7 +392,7 @@ This document has two parts: a **user guide** (how to use the site) and a **cont
 
 | Area | What it does |
 | --- | --- |
-| Header | Five tabs **HOME / CLUBS / NEWS / SERVICES / Q&A**, with mouse, keyboard `←` `→` `Home` `End` and hash deep links such as `#qa`; the account form and ⚙ AI settings sit on the right |
+| Header | Five tabs **HOME / CLUBS / NEWS / SERVICES / Q&A**, with mouse, keyboard `←` `→` `Home` `End` and hash deep links such as `#qa`; the account form and ⚙ User settings sit on the right |
 | HOME | Introduction, live Answers on file / Clubs / Services counts, a Latest answer card, four destination cards and the two most recent news items |
 | CLUBS | Sample clubs plus reader-created clubs; location-based city priority, and signed-in readers can create a club without review |
 | NEWS | Sample clinic hours and community news |
@@ -406,15 +413,15 @@ npm start
 
 Requires Node.js 22.5 or newer. `npm start` needs no `npm install`: the project has no npm dependencies and the front-end libraries are vendored in `public/vendor/`.
 
-You can browse every tab and read the archived answer without an account. Asking a new question requires an OpenAI-compatible endpoint, model and API key in ⚙ **AI settings**.
+You can browse every tab and read the archived answer without an account. Asking a new question requires an OpenAI-compatible endpoint, model and API key in ⚙ **User settings** → **AI & API key**.
 
 #### Asking questions
 
 1. Type a question in the hero box and press `find` (or Enter). The page switches to **Q&A**.
 2. **Duplicate questions**: if the same question has been answered before (ignoring punctuation, whitespace and letter case only) — by another reader, by you, in this browser's history or in the built-in archive — the earlier answer is shown immediately. No AI call is made and the question is not added to the shared Q&A list again.
-3. **No API key configured**: if the question matches the built-in archive entry, its answer is shown; otherwise you are asked to configure AI settings.
+3. **No API key configured**: if the question matches the built-in archive entry, its answer is shown; otherwise you are asked to configure User settings.
 4. **Key configured**: the browser calls `POST {baseUrl}/chat/completions` (OpenAI-compatible) directly with Dr. Martin's system prompt and the signed-in username (so the reply opens with `Hi <username>,`). While waiting it shows “Dr. Martin is reading your question…”, with a 45-second timeout.
-5. Errors are distinguished: rejected key (401/403), missing endpoint or model (404), rate limit (429), network/CORS failure, timeout and empty answer, with actions such as retry, open AI settings or show the archived answer.
+5. Errors are distinguished: rejected key (401/403), missing endpoint or model (404), rate limit (429), network/CORS failure, timeout and empty answer, with actions such as retry, open user settings or show the archived answer.
 6. On success, a signed-in user's question and answer are saved to the account (`POST /api/answers`); signed-out visitors keep up to 20 entries in this browser's `localStorage`. Errors, cancellations and archive-only hits are not saved.
 
 **Answers support Markdown and KaTeX math** (sanitized before display; see the contributor guide for details):
@@ -440,15 +447,19 @@ You can browse every tab and read the archived answer without an account. Asking
 - `Sign Up` shows **Email → Username → Password → Repeat Password**; press `Sign Up` again to finish. Usernames are 3–20 characters of letters, digits, `.`, `_` or `-`, unique site-wide (case-insensitive), and appear as the Q&A author and in Dr. Martin's greeting.
 - `Login` takes **email + password only** (password at least 8 characters); usernames cannot be used to log in.
 - When signed in the header shows `Hi, username` and `Log out`; the session lives in browser `localStorage` and expires after 30 days.
+- **Editing your account**: open ⚙ **User settings** → **Account** to change your username, email and password. Changing the username needs no password; changing the email or setting a new password requires your current password. A password change keeps this device signed in and signs out your other devices. There is no mail service, so changing your email does not verify ownership of the new address — use the new address to log in afterwards.
 - Sign-up currently needs **no email verification code**, and there is no password-reset flow yet.
 - Answers saved to an account stay in Q&A across browsers; your own entries are labelled `You · date`.
 - **Deleting your own questions**: open one of your saved questions (from the Q&A list or the home “Latest answer” card), press `Delete question` and confirm in the dialog. Only the asker can delete it, and the question disappears from the shared Q&A; built-in archive entries cannot be deleted. Signed-out local history entries can be deleted too, but only from this browser.
 
 > **Q&A is public**: `GET /api/questions` collects answered questions from all signed-in users, so any visitor (including signed-out ones) can see the question, answer and the asker's **username**. The opening `Hi <name>,` line is hidden from everyone except the asker. Signed-out local history never enters the public list. If you do not want this, add authentication to `/questions` in `src/api/handler.js` or remove the route.
 
-#### AI settings
+#### User settings
 
-Click the ⚙ button in the header to open **AI settings**:
+Click the ⚙ button in the header to open **User settings**; the modal has two tabs:
+
+- **Account** (signed in only): change your username, email and password. Username changes need no password; email changes and new passwords require `Current password`; new passwords must be at least 8 characters and repeated. A password change signs out your other devices while keeping this session signed in. Signed-out visitors see a sign-in notice here.
+- **AI & API key**: configure the OpenAI-compatible service used to answer new questions.
 
 | Field | Meaning |
 | --- | --- |
@@ -465,7 +476,7 @@ Click the ⚙ button in the header to open **AI settings**:
 
 | Symptom | What to do |
 | --- | --- |
-| “AI answers need a key” | Open ⚙ and save an endpoint, model and API key |
+| “AI answers need a key” | Open ⚙ **User settings** → **AI & API key** and save an endpoint, model and API key |
 | Network error / CORS | Check the endpoint URL and that the provider allows cross-origin requests, or use one that does |
 | “Endpoint or model not found” | Check the base URL (usually ends in `/v1`) and model name |
 | A recent answer is missing | Answers are saved only for signed-in users; signed-out history is per browser and capped at 20 |
@@ -573,6 +584,7 @@ Authenticated endpoints take `Authorization: Bearer <token>`. Request bodies are
 | `POST /api/auth/login` | no | `{email, password}` (email only) → 200, same body as register. 8 failures per IP + email in 15 minutes returns 429 `too_many_attempts` (per-isolate, best effort) |
 | `POST /api/auth/logout` | optional | Deletes the current session; returns `{ok:true}` |
 | `GET /api/auth/me` | yes | `{user}`; invalid or expired token returns 401 `invalid_session` |
+| `PUT /api/auth/account` | yes | Updates the caller's account: `{username?, email?, currentPassword?, newPassword?}`. Username/email rules match registration; changing the email or setting a new password requires a valid `currentPassword`, and new passwords are 8–200 characters. Returns 200 `{user, passwordChanged}`; the current session stays valid and a password change deletes the user's other sessions. Errors: 400 `invalid_username` / `invalid_email` / `invalid_password` / `current_password_required` / `invalid_current_password`, 409 `username_taken` / `email_taken` |
 | `GET /api/questions` | no (public) | All users' answered questions. `?limit=` (1–100, default 50) and `&offset=` (default 0). Returns `{questions:[{id,question,answer,author,mine,guidelines,createdAt}], total, limit, offset}`; with a token, `mine` marks the caller's own rows and other people's answers have the opening `Hi <name>,` removed |
 | `GET /api/questions/lookup` | no (public) | `?question=...` looks up an answered question using the normalised key (punctuation, whitespace and case ignored); returns `{question: {id,question,answer,author,mine,guidelines,createdAt} or null}` |
 | `GET /api/answers` | yes | The caller's own answers: `{answers:[{id,question,answer,guidelines,createdAt}]}` (the Q&A UI now uses `/api/questions`) |
@@ -630,6 +642,8 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 | `adm.qa.history` | Signed-out local Q&A history (up to 20) |
 | `adm.api.base` | (Optional) API origin override; `window.ADM_API_BASE` wins |
 
+**User settings**: `#settings-modal` contains two panels, **Account** and **AI & API key**. `openSettings(preferredTab)` defaults to Account when signed in (AI & API key when signed out); `fillAccountForm()` fills the current username/email and clears the password inputs, and submit calls `ADM.auth.updateAccount()` → `PUT /api/auth/account`. On success `persist()` updates the local session and triggers `applyAccount()` to refresh the header, Q&A and clubs, while the password fields are cleared. The AI section keeps using `ai.saveSettings()` and `GET/POST /api/settings`; Q&A's `Open user settings` shortcut calls `openSettings('ai')` to open the AI tab directly.
+
 **Answer rendering pipeline** (`public/js/markdown.js`):
 
 1. Split a trailing sign-off such as `Best Regards,\nDr. Martin` into separate paragraphs.
@@ -656,7 +670,7 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 - New endpoint: add the route and handler to `src/api/handler.js`'s `switch (route)`, validate input, return `json` / `fail`, and update the API table here.
 - New UI feature: prefer `public/js/data.js` for data and `app.js` for views; styles live in `styles.css`.
 - Never commit secrets: `.dev.vars`, `.env*`, `server/data/`, `*.db`, `*.log`, `.wrangler/` are gitignored; do not hard-code keys.
-- **There is no automated test suite.** Before submitting, manually verify: register/login/logout, settings save (encrypted when signed in / local when signed out), asking (with key / without key / cancel / timeout), public feed pagination, Create a club (required city / fully online / logged-out prompt), editing/deleting your own clubs (not allowed for others), location ordering (city first / online first when location is denied), Markdown tables/code/`$...$`/`\ce{}`, malicious HTML sanitised, and no horizontal overflow on mobile.
+- **There is no automated test suite.** Before submitting, manually verify: register/login/logout, settings save (encrypted when signed in / local when signed out), asking (with key / without key / cancel / timeout), public feed pagination, Create a club (required city / fully online / logged-out prompt), editing/deleting your own clubs (not allowed for others), User settings (username change / email change requiring current password / password change signing out other sessions / AI key), location ordering (city first / online first when location is denied), Markdown tables/code/`$...$`/`\ce{}`, malicious HTML sanitised, and no horizontal overflow on mobile.
 
 #### Deploying to Cloudflare Pages
 
@@ -707,7 +721,7 @@ Keep `functions/` at the repository root (not inside `public/`); Pages compiles 
 | `no such table: xxx` | Wrong local/remote database, or schema not re-applied; run `npm run db:init` for remote |
 | `{"error":{"code":"schema_missing"}}` | Same as above; run the command in the message |
 | Static page 404 | Pages Build output directory is not `public` |
-| Saving AI settings returns 500 | Check Pages logs; usually a missing remote table — run `npm run db:init` |
+| Saving settings returns 500 | Check Pages logs; usually a missing remote table — run `npm run db:init` |
 | Login always 401 | Password hashes support `pbkdf2` only; rebuild old scrypt local databases (delete the local DB) |
 
 #### Before publishing to GitHub
@@ -731,7 +745,7 @@ Other notes:
 
 #### Known limitations
 
-- No email verification, password reset or multi-factor authentication; usernames cannot be changed.
+- No email verification, password reset or multi-factor authentication; changing the email does not verify ownership of the new address (there is no mail service).
 - `GET /api/questions` is public: Q&A exposes asker usernames, questions and answers to everyone.
 - Login throttling is an in-memory counter per Worker isolate, not a precise global rate limit.
 - Session tokens and signed-out AI keys live in `localStorage`; signed-in AI keys are held by the server in encrypted form in D1 (plaintext without `SETTINGS_KEY`), and the browser receives the decrypted key to call the provider directly.

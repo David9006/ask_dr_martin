@@ -1129,6 +1129,22 @@
   var keyInput = $('#ai-key');
   var toggleKeyButton = $('#toggle-key');
   var hintEl = $('#settings-hint');
+  var settingsTabs = $$('.settings-tab');
+  var settingsPanels = {
+    account: $('#settings-panel-account'),
+    ai: $('#settings-panel-ai')
+  };
+  var accountForm = $('#account-form');
+  var accountSignedOut = $('#account-signed-out');
+  var accountUsernameInput = $('#account-username');
+  var accountEmailInput = $('#account-email');
+  var accountCurrentPasswordInput = $('#account-current-password');
+  var accountNewPasswordInput = $('#account-new-password');
+  var accountRepeatPasswordInput = $('#account-new-password2');
+  var accountFormError = $('#account-form-error');
+  var accountSaveButton = $('#account-save');
+  var accountResetButton = $('#account-reset');
+  var accountBusy = false;
 
   function fillSettingsForm() {
     var settings = ai.loadSettings();
@@ -1142,12 +1158,185 @@
       : 'Saved in this browser only. Sign in to keep these settings on your account instead, encrypted at rest. The key is sent only to the endpoint below.';
   }
 
-  $('#open-settings').addEventListener('click', function () {
+  function setAccountFormError(message) {
+    if (!accountFormError) return;
+    accountFormError.textContent = message || '';
+    accountFormError.hidden = !message;
+  }
+
+  function fillAccountForm() {
+    var user = ADM.auth.getUser();
+    var signedIn = Boolean(user);
+    if (accountSignedOut) accountSignedOut.hidden = signedIn;
+    if (accountForm) accountForm.hidden = !signedIn;
+    if (accountUsernameInput) accountUsernameInput.value = signedIn ? user.username || '' : '';
+    if (accountEmailInput) accountEmailInput.value = signedIn ? user.email || '' : '';
+    [accountCurrentPasswordInput, accountNewPasswordInput, accountRepeatPasswordInput].forEach(function (input) {
+      if (input) input.value = '';
+    });
+    setAccountFormError('');
+    accountBusy = false;
+    if (accountSaveButton) {
+      accountSaveButton.disabled = false;
+      accountSaveButton.textContent = 'Save account';
+    }
+  }
+
+  function setSettingsTab(name) {
+    if (!settingsPanels.account || !settingsPanels.ai) return;
+    if (name !== 'account' && name !== 'ai') name = 'account';
+    settingsTabs.forEach(function (tab) {
+      var active = tab.dataset.settingsTab === name;
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.tabIndex = active ? 0 : -1;
+    });
+    settingsPanels.account.hidden = name !== 'account';
+    settingsPanels.ai.hidden = name !== 'ai';
+  }
+
+  function openSettings(preferredTab) {
+    var signedIn = Boolean(ADM.auth.getUser());
     fillSettingsForm();
+    fillAccountForm();
+    var target = preferredTab === 'ai' || preferredTab === 'account'
+      ? preferredTab
+      : (signedIn ? 'account' : 'ai');
+    setSettingsTab(target);
     openModal(settingsModal);
-    if (ADM.auth.getUser()) {
+    if (target === 'ai' && baseInput) baseInput.focus();
+    else if (target === 'account' && signedIn && accountUsernameInput) accountUsernameInput.focus();
+    if (signedIn) {
       ai.whenReady().then(fillSettingsForm);
     }
+  }
+
+  settingsTabs.forEach(function (tab, index) {
+    tab.addEventListener('click', function () {
+      setSettingsTab(tab.dataset.settingsTab);
+    });
+    tab.addEventListener('keydown', function (event) {
+      if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].indexOf(event.key) === -1) return;
+      event.preventDefault();
+      var next = index;
+      if (event.key === 'ArrowRight') next = (index + 1) % settingsTabs.length;
+      else if (event.key === 'ArrowLeft') next = (index - 1 + settingsTabs.length) % settingsTabs.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = settingsTabs.length - 1;
+      setSettingsTab(settingsTabs[next].dataset.settingsTab);
+      settingsTabs[next].focus();
+    });
+  });
+
+  if (accountResetButton) {
+    accountResetButton.addEventListener('click', function () {
+      fillAccountForm();
+    });
+  }
+
+  if (accountForm) {
+    accountForm.addEventListener('input', function () {
+      if (accountFormError && !accountFormError.hidden) setAccountFormError('');
+    });
+    accountForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (accountBusy) return;
+
+      var user = ADM.auth.getUser();
+      if (!user) {
+        setAccountFormError('Log in or sign up at the top of the page to change your account details.');
+        return;
+      }
+
+      var username = accountUsernameInput ? accountUsernameInput.value.trim() : '';
+      var email = accountEmailInput ? accountEmailInput.value.trim() : '';
+      var currentPassword = accountCurrentPasswordInput ? accountCurrentPasswordInput.value : '';
+      var newPassword = accountNewPasswordInput ? accountNewPasswordInput.value : '';
+      var repeatPassword = accountRepeatPasswordInput ? accountRepeatPasswordInput.value : '';
+
+      if (!/^[a-zA-Z0-9._-]{3,20}$/.test(username)) {
+        setAccountFormError('Use 3 to 20 letters, numbers, dots, dashes or underscores for the username.');
+        if (accountUsernameInput) accountUsernameInput.focus();
+        return;
+      }
+      if (!isEmail(email)) {
+        setAccountFormError('Enter a valid email address.');
+        if (accountEmailInput) accountEmailInput.focus();
+        return;
+      }
+
+      var usernameChanged = username !== (user.username || '');
+      var emailChanged = email.toLowerCase() !== String(user.email || '').toLowerCase();
+      var passwordChanged = Boolean(newPassword || repeatPassword);
+
+      if (!usernameChanged && !emailChanged && !passwordChanged) {
+        setAccountFormError('Change your username, email or password first.');
+        return;
+      }
+      if (passwordChanged) {
+        if (newPassword.length < 8) {
+          setAccountFormError('Use a new password with at least 8 characters.');
+          if (accountNewPasswordInput) accountNewPasswordInput.focus();
+          return;
+        }
+        if (newPassword !== repeatPassword) {
+          setAccountFormError('The new passwords do not match.');
+          if (accountRepeatPasswordInput) accountRepeatPasswordInput.focus();
+          return;
+        }
+      }
+      if ((emailChanged || passwordChanged) && !currentPassword) {
+        setAccountFormError(emailChanged
+          ? 'Enter your current password to change your email.'
+          : 'Enter your current password to change your password.');
+        if (accountCurrentPasswordInput) accountCurrentPasswordInput.focus();
+        return;
+      }
+
+      setAccountFormError('');
+      accountBusy = true;
+      if (accountSaveButton) {
+        accountSaveButton.disabled = true;
+        accountSaveButton.textContent = 'Saving…';
+      }
+
+      ADM.auth.updateAccount({
+        username: username,
+        email: email,
+        currentPassword: currentPassword || undefined,
+        newPassword: passwordChanged ? newPassword : undefined
+      }).then(function (updated) {
+        if (!updated) throw new Error('The server did not return the updated account.');
+        accountBusy = false;
+        if (accountSaveButton) {
+          accountSaveButton.disabled = false;
+          accountSaveButton.textContent = 'Save account';
+        }
+        fillAccountForm();
+        loadFeed(true, { quiet: true });
+        loadClubs();
+        toast(
+          passwordChanged
+            ? 'Account updated. Other devices have been signed out.'
+            : 'Account updated.',
+          'success'
+        );
+      }).catch(function (err) {
+        accountBusy = false;
+        if (accountSaveButton) {
+          accountSaveButton.disabled = false;
+          accountSaveButton.textContent = 'Save account';
+        }
+        if (err && err.code === 'invalid_session') {
+          setAccountFormError('Your session expired — log in again to change your account.');
+          return;
+        }
+        setAccountFormError(err && err.message ? err.message : 'Could not update your account. Try again.');
+      });
+    });
+  }
+
+  $('#open-settings').addEventListener('click', function () {
+    openSettings();
   });
 
   toggleKeyButton.addEventListener('click', function () {
@@ -1285,8 +1474,7 @@
     var settingsButton = $('#answer-open-settings');
     if (settingsButton) {
       settingsButton.addEventListener('click', function () {
-        fillSettingsForm();
-        openModal(settingsModal);
+        openSettings('ai');
       });
     }
 
@@ -1572,10 +1760,10 @@
       answerHead(question, 'Your question') +
       '<div class="notice">' +
         '<strong class="notice-title">No AI key configured yet</strong>' +
-        '<span>Add an API key in AI settings and Dr. Martin can answer new questions. Archived answers work without a key.</span>' +
+        '<span>Add an API key in User settings and Dr. Martin can answer new questions. Archived answers work without a key.</span>' +
       '</div>' +
       '<div class="answer-actions">' +
-        '<button class="btn primary small" type="button" id="answer-open-settings">Open AI settings</button>' +
+        '<button class="btn primary small" type="button" id="answer-open-settings">Open user settings</button>' +
         (fallback ? '<button class="btn ghost small" type="button" id="answer-use-archive">Show archived answer</button>' : '') +
       '</div>';
     bindAnswerActions(question, fallback);
@@ -1591,7 +1779,7 @@
         '<span>' + escapeHtml(info.message) + '</span>' +
       '</div>' +
       '<div class="answer-actions">' +
-        (info.showSettings ? '<button class="btn primary small" type="button" id="answer-open-settings">Open AI settings</button>' : '') +
+        (info.showSettings ? '<button class="btn primary small" type="button" id="answer-open-settings">Open user settings</button>' : '') +
         '<button class="btn ghost small" type="button" id="answer-retry">Try again</button>' +
         (fallback ? '<button class="btn ghost small" type="button" id="answer-use-archive">Show archived answer</button>' : '') +
       '</div>';

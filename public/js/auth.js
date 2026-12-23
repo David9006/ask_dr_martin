@@ -138,6 +138,15 @@
     });
   }
 
+  function updateAccount(changes) {
+    return request('/api/auth/account', { method: 'PUT', body: changes }).then(function (payload) {
+      if (session && payload.user) {
+        persist({ token: session.token, user: payload.user, expiresAt: session.expiresAt });
+      }
+      return payload.user || null;
+    });
+  }
+
   function listQuestions(options) {
     var opts = options || {};
     var query = '?limit=' + (opts.limit || 50) + '&offset=' + (opts.offset || 0);
@@ -293,6 +302,7 @@
     login: login,
     logout: logout,
     restore: restore,
+    updateAccount: updateAccount,
     listQuestions: listQuestions,
     findQuestion: findQuestion,
     saveAnswer: saveAnswer,

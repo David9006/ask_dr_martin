@@ -1411,8 +1411,51 @@ main {
   background: #e2eff6;
 }
 
+.settings-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 16px;
+  border-bottom: 1px solid #d6e4ec;
+}
+
+.settings-tab {
+  appearance: none;
+  margin-bottom: -1px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #5b7484;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.settings-tab:hover {
+  color: #1b6e93;
+}
+
+.settings-tab[aria-selected="true"] {
+  border-bottom-color: #2aa9da;
+  color: #125d84;
+}
+
+.settings-tab:focus-visible {
+  outline: 2px solid #2b8fbd;
+  outline-offset: 2px;
+}
+
+.settings-panel[hidden] {
+  display: none;
+}
+
 .form-row {
   margin-bottom: 14px;
+}
+
+.form-row .form-hint {
+  margin: 5px 0 0;
 }
 
 .form-row label {

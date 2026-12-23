@@ -433,7 +433,7 @@
     if (code === 'unconfigured') {
       return {
         title: 'AI answers need a key',
-        message: 'Add an API key in AI settings to get new answers. Archived answers still work without one.',
+        message: 'Add an API key in User settings to get new answers. Archived answers still work without one.',
         showSettings: true
       };
     }
@@ -461,7 +461,7 @@
     if (code === 'timeout') {
       return {
         title: 'The service took too long',
-        message: 'No answer arrived within 45 seconds. Try again, or choose a faster model in AI settings.',
+        message: 'No answer arrived within 45 seconds. Try again, or choose a faster model in User settings.',
         showSettings: true
       };
     }
