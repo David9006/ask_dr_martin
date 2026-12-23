@@ -194,6 +194,41 @@
     });
   }
 
+  function fetchJsonWithTimeout(url) {
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = controller ? setTimeout(function () { controller.abort(); }, 5000) : null;
+    return fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller ? controller.signal : undefined
+    }).then(function (response) {
+      return response.ok ? response.json() : null;
+    }).catch(function () {
+      return null;
+    }).then(function (payload) {
+      if (timer) clearTimeout(timer);
+      return payload;
+    });
+  }
+
+  function directCityLookup(latitude, longitude, language) {
+    var bdc =
+      'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' + encodeURIComponent(latitude) +
+      '&longitude=' + encodeURIComponent(longitude) +
+      '&localityLanguage=' + encodeURIComponent(language || 'en');
+    return fetchJsonWithTimeout(bdc).then(function (payload) {
+      var city = payload ? String(payload.city || payload.locality || '').replace(/\s+/g, ' ').trim() : '';
+      if (city) return city;
+      var photon =
+        'https://photon.komoot.io/reverse?lat=' + encodeURIComponent(latitude) +
+        '&lon=' + encodeURIComponent(longitude) + '&lang=en';
+      return fetchJsonWithTimeout(photon).then(function (fallback) {
+        var feature = fallback && Array.isArray(fallback.features) ? fallback.features[0] : null;
+        var props = feature && feature.properties ? feature.properties : null;
+        return props ? String(props.city || props.locality || props.district || '').replace(/\s+/g, ' ').trim() : '';
+      });
+    });
+  }
+
   function reverseGeocode(latitude, longitude) {
     var language = '';
     try {
@@ -204,10 +239,18 @@
     var query = '?lat=' + encodeURIComponent(latitude) + '&lon=' + encodeURIComponent(longitude);
     if (language) query += '&lang=' + encodeURIComponent(language);
     return request('/api/geo/reverse' + query).then(function (payload) {
-      return {
-        city: payload.city || '',
-        cityEn: payload.cityEn || payload.city || ''
-      };
+      var city = payload.city || '';
+      var cityEn = payload.cityEn || city;
+      if (city) return { city: city, cityEn: cityEn };
+      // The server proxy can hit provider rate limits from shared egress;
+      // retry once directly from the reader's browser.
+      return directCityLookup(latitude, longitude, language || 'en').then(function (direct) {
+        if (!direct) return { city: '', cityEn: '' };
+        if (/^en\b/i.test(language || 'en')) return { city: direct, cityEn: direct };
+        return directCityLookup(latitude, longitude, 'en').then(function (english) {
+          return { city: direct, cityEn: english || direct };
+        });
+      });
     });
   }
 
