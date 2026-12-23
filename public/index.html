@@ -262,9 +262,9 @@
 <div class="modal" id="club-modal" hidden>
   <div class="modal-backdrop" data-close-modal></div>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="club-modal-title">
-    <button class="modal-close" type="button" data-close-modal aria-label="Close create club">&times;</button>
+    <button class="modal-close" type="button" data-close-modal aria-label="Close club form">&times;</button>
     <h2 id="club-modal-title">Create a club</h2>
-    <p class="modal-lead">Any signed-in reader can start a club; it is listed straight away. Tell people which city you meet in, or make it fully online.</p>
+    <p class="modal-lead" id="club-modal-lead">Any signed-in reader can start a club; it is listed straight away. Tell people which city you meet in, or make it fully online.</p>
 
     <form id="club-form" novalidate>
       <div class="form-row">
@@ -324,6 +324,20 @@
         <button type="submit" class="btn primary" id="club-submit">Create club</button>
       </div>
     </form>
+  </div>
+</div>
+
+<div class="modal" id="club-delete-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="club-delete-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close delete club dialog">&times;</button>
+    <h2 id="club-delete-title">Delete this club?</h2>
+    <p class="modal-lead">This removes the club from the Clubs page for everyone. This cannot be undone.</p>
+    <p class="delete-target" id="club-delete-target" hidden></p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" data-close-modal id="cancel-club-delete">Cancel</button>
+      <button class="btn danger" type="button" id="confirm-club-delete">Delete club</button>
+    </div>
   </div>
 </div>
 

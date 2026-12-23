@@ -843,6 +843,12 @@ main {
   color: #23724a;
 }
 
+.badge.yours {
+  border-color: #d9cdea;
+  background: #f3eefa;
+  color: #5c4286;
+}
+
 .club-card.is-nearby {
   border-color: #b9dfc7;
   background: linear-gradient(180deg, #fbfffc, #eef9f2);
@@ -853,6 +859,18 @@ main {
   font-size: 12px;
   font-weight: 700;
   color: var(--ink-muted);
+}
+
+.club-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.club-actions .btn {
+  align-self: auto;
+  margin-top: 0;
 }
 
 .club-blurb {

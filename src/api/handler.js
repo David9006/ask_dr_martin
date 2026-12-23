@@ -71,8 +71,14 @@ export async function handleApi(request, env, options = {}) {
 
   try {
     if (request.method === 'DELETE') {
+      const clubMatch = /^\/clubs\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (clubMatch) return await deleteClub(request, db, clubMatch[1]);
       const match = /^\/answers\/([A-Za-z0-9_-]+)$/.exec(path);
       if (match) return await deleteAnswer(request, db, match[1]);
+    }
+    if (request.method === 'PUT') {
+      const match = /^\/clubs\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (match) return await updateClub(request, db, match[1]);
     }
     if (request.method === 'POST') {
       const match = /^\/answers\/([A-Za-z0-9_-]+)\/guidelines$/.exec(path);
@@ -138,7 +144,7 @@ function preflightResponse() {
     headers: {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'Access-Control-Max-Age': '600'
     }
   });
@@ -650,48 +656,74 @@ async function listClubs(request, db) {
   return json(200, { clubs: (results || []).map((row) => mapClub(row, user ? user.id : null)) });
 }
 
-async function createClub(request, db) {
-  const user = await currentUser(request, db);
-  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
-
-  const body = await readJson(request);
+function parseClubInput(body) {
   const name = cleanSingleLine(body.name);
   if (name.length < 3 || name.length > MAX_CLUB_NAME) {
-    return fail(400, 'invalid_club_name', `A club name needs 3 to ${MAX_CLUB_NAME} characters.`);
+    return { error: { code: 'invalid_club_name', message: `A club name needs 3 to ${MAX_CLUB_NAME} characters.` } };
   }
 
   const mode = body.mode === 'online' ? 'online' : body.mode === 'in_person' ? 'in_person' : '';
   if (!mode) {
-    return fail(400, 'invalid_club_mode', 'Choose whether the club meets in a city or is fully online.');
+    return { error: { code: 'invalid_club_mode', message: 'Choose whether the club meets in a city or is fully online.' } };
   }
 
   let city = '';
   if (mode === 'in_person') {
     city = cleanSingleLine(body.city);
     if (city.length < 2 || city.length > MAX_CLUB_CITY) {
-      return fail(400, 'invalid_city', `Enter the city where the club meets (2 to ${MAX_CLUB_CITY} characters), or choose fully online.`);
+      return {
+        error: {
+          code: 'invalid_city',
+          message: `Enter the city where the club meets (2 to ${MAX_CLUB_CITY} characters), or choose fully online.`
+        }
+      };
     }
   }
 
   const level = cleanSingleLine(body.level) || 'All levels';
   if (CLUB_LEVELS.indexOf(level) === -1) {
-    return fail(400, 'invalid_club_level', 'Choose one of the listed club levels.');
+    return { error: { code: 'invalid_club_level', message: 'Choose one of the listed club levels.' } };
   }
 
   const schedule = cleanSingleLine(body.schedule);
   if (schedule.length > MAX_CLUB_SCHEDULE) {
-    return fail(400, 'invalid_schedule', `Keep the schedule to ${MAX_CLUB_SCHEDULE} characters or fewer.`);
+    return { error: { code: 'invalid_schedule', message: `Keep the schedule to ${MAX_CLUB_SCHEDULE} characters or fewer.` } };
   }
 
   const place = cleanSingleLine(body.place);
   if (place.length > MAX_CLUB_PLACE) {
-    return fail(400, 'invalid_place', `Keep the meeting place to ${MAX_CLUB_PLACE} characters or fewer.`);
+    return { error: { code: 'invalid_place', message: `Keep the meeting place to ${MAX_CLUB_PLACE} characters or fewer.` } };
   }
 
   const blurb = cleanMultiline(body.blurb);
   if (blurb.length > MAX_CLUB_BLURB) {
-    return fail(400, 'invalid_blurb', `Keep the description to ${MAX_CLUB_BLURB} characters or fewer.`);
+    return { error: { code: 'invalid_blurb', message: `Keep the description to ${MAX_CLUB_BLURB} characters or fewer.` } };
   }
+
+  return { club: { name, mode, city, level, schedule, place, blurb } };
+}
+
+function selectClubRow(db, id) {
+  return db
+    .prepare(
+      `SELECT c.id, c.user_id, c.name, c.mode, c.city, c.level, c.schedule, c.place,
+              c.blurb, c.created_at, u.username
+       FROM clubs c
+       JOIN users u ON u.id = c.user_id
+       WHERE c.id = ?`
+    )
+    .bind(id)
+    .first();
+}
+
+async function createClub(request, db) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  const body = await readJson(request);
+  const parsed = parseClubInput(body);
+  if (parsed.error) return fail(400, parsed.error.code, parsed.error.message);
+  const club = parsed.club;
 
   await ensureClubsTable(db);
   const now = new Date().toISOString();
@@ -702,20 +734,55 @@ async function createClub(request, db) {
       `INSERT INTO clubs (id, user_id, name, mode, city, level, schedule, place, blurb, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .bind(id, user.id, name, mode, city || null, level, schedule, place, blurb, now)
+    .bind(id, user.id, club.name, club.mode, club.city || null, club.level, club.schedule, club.place, club.blurb, now)
     .run();
 
-  const row = await db
-    .prepare(
-      `SELECT c.id, c.user_id, c.name, c.mode, c.city, c.level, c.schedule, c.place,
-              c.blurb, c.created_at, u.username
-       FROM clubs c
-       JOIN users u ON u.id = c.user_id
-       WHERE c.id = ?`
-    )
-    .bind(id)
-    .first();
+  const row = await selectClubRow(db, id);
   return json(201, { club: mapClub(row, user.id) });
+}
+
+async function updateClub(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  await ensureClubsTable(db);
+  const existing = await db.prepare('SELECT id, user_id FROM clubs WHERE id = ?').bind(id).first();
+  if (!existing) return fail(404, 'club_not_found', 'That club no longer exists.');
+  if (Number(existing.user_id) !== Number(user.id)) {
+    return fail(403, 'forbidden', 'You can only edit your own clubs.');
+  }
+
+  const body = await readJson(request);
+  const parsed = parseClubInput(body);
+  if (parsed.error) return fail(400, parsed.error.code, parsed.error.message);
+  const club = parsed.club;
+
+  await db
+    .prepare(
+      `UPDATE clubs
+       SET name = ?, mode = ?, city = ?, level = ?, schedule = ?, place = ?, blurb = ?
+       WHERE id = ? AND user_id = ?`
+    )
+    .bind(club.name, club.mode, club.city || null, club.level, club.schedule, club.place, club.blurb, id, user.id)
+    .run();
+
+  const row = await selectClubRow(db, id);
+  return json(200, { club: mapClub(row, user.id) });
+}
+
+async function deleteClub(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  await ensureClubsTable(db);
+  const existing = await db.prepare('SELECT id, user_id FROM clubs WHERE id = ?').bind(id).first();
+  if (!existing) return fail(404, 'club_not_found', 'That club no longer exists.');
+  if (Number(existing.user_id) !== Number(user.id)) {
+    return fail(403, 'forbidden', 'You can only delete your own clubs.');
+  }
+
+  await db.prepare('DELETE FROM clubs WHERE id = ? AND user_id = ?').bind(id, user.id).run();
+  return json(200, { ok: true, id });
 }
 
 /* ---------------------------------------------------------- geolocation */

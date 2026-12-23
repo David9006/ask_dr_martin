@@ -194,6 +194,16 @@
     });
   }
 
+  function updateClub(id, club) {
+    return request('/api/clubs/' + encodeURIComponent(id), { method: 'PUT', body: club }).then(function (payload) {
+      return payload.club || null;
+    });
+  }
+
+  function deleteClub(id) {
+    return request('/api/clubs/' + encodeURIComponent(id), { method: 'DELETE' });
+  }
+
   function fetchJsonWithTimeout(url) {
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
     var timer = controller ? setTimeout(function () { controller.abort(); }, 5000) : null;
@@ -290,6 +300,8 @@
     deleteAnswer: deleteAnswer,
     listClubs: listClubs,
     createClub: createClub,
+    updateClub: updateClub,
+    deleteClub: deleteClub,
     reverseGeocode: reverseGeocode,
     getSettings: getSettings,
     saveSettings: saveSettings

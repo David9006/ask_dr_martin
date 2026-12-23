@@ -330,14 +330,20 @@
     if (signedIn) {
       accountName.textContent = user.username;
       accountPanel.title = user.email;
-      if (identityChanged) loadFeed(true, { quiet: true });
+      if (identityChanged) {
+        loadFeed(true, { quiet: true });
+        loadClubs();
+      }
       return;
     }
 
     renderQAList();
     renderHome();
     showQAList(false);
-    if (identityChanged) loadFeed(true, { quiet: true });
+    if (identityChanged) {
+      loadFeed(true, { quiet: true });
+      loadClubs();
+    }
   }
 
   function submitAuth(mode) {
@@ -417,6 +423,8 @@
   var clubLocateButton = $('#club-locate');
   var createClubButton = $('#open-create-club');
   var clubModal = $('#club-modal');
+  var clubModalTitle = $('#club-modal-title');
+  var clubModalLead = $('#club-modal-lead');
   var clubForm = $('#club-form');
   var clubNameInput = $('#club-name');
   var clubCityRow = $('#club-city-row');
@@ -428,10 +436,15 @@
   var clubBlurbInput = $('#club-blurb');
   var clubFormError = $('#club-form-error');
   var clubSubmitButton = $('#club-submit');
+  var clubDeleteModal = $('#club-delete-modal');
+  var clubDeleteTarget = $('#club-delete-target');
+  var confirmClubDeleteButton = $('#confirm-club-delete');
   var remoteClubs = [];
   var clubLocation = { status: 'idle', city: '', cityEn: '', message: '' };
   var clubGeoRun = 0;
   var clubBusy = false;
+  var editingClubId = null;
+  var pendingClubDelete = null;
   var newsList = $('#news-list');
   var servicesGrid = $('#services-grid');
   var guidelinesTitle = $('#guidelines-title');
@@ -542,6 +555,7 @@
     clubsGrid.innerHTML = orderedClubs().map(function (club) {
       var online = club.mode === 'online';
       var nearby = clubIsNearby(club);
+      var isMine = Boolean(club.mine);
       var badges = [];
       if (online) {
         badges.push('<span class="badge online">Online</span>');
@@ -550,9 +564,14 @@
       } else {
         badges.push('<span class="badge">' + escapeHtml(club.city || 'In person') + '</span>');
       }
+      if (isMine) badges.push('<span class="badge yours">Your club</span>');
       badges.push('<span class="badge plain">' + escapeHtml(club.level || 'All levels') + '</span>');
+      var actions = isMine
+        ? '<button class="btn primary small" type="button" data-edit-club="' + escapeHtml(club.id) + '">Edit club</button>' +
+          '<button class="btn ghost small danger" type="button" data-delete-club="' + escapeHtml(club.id) + '">Delete club</button>'
+        : '<button class="btn primary small" type="button" data-join="' + escapeHtml(club.id) + '">Join this club</button>';
       return (
-        '<article class="item club-card' + (nearby ? ' is-nearby' : '') + '">' +
+        '<article class="item club-card' + (nearby ? ' is-nearby' : '') + (isMine ? ' is-mine' : '') + '">' +
           '<div class="club-badges">' + badges.join('') + '</div>' +
           '<h3>' + escapeHtml(club.name) + '</h3>' +
           (club.author ? '<p class="item-meta club-host">Hosted by ' + escapeHtml(club.author) + '</p>' : '') +
@@ -561,7 +580,7 @@
             '<div><dt>Where</dt><dd>' + escapeHtml(clubWhere(club)) + '</dd></div>' +
           '</dl>' +
           (club.blurb ? '<p class="club-blurb">' + escapeHtml(club.blurb) + '</p>' : '') +
-          '<button class="btn primary small" type="button" data-join="' + escapeHtml(club.id) + '">Join this club</button>' +
+          '<div class="club-actions">' + actions + '</div>' +
         '</article>'
       );
     }).join('');
@@ -675,6 +694,11 @@
     if (!clubForm) return;
     clubForm.reset();
     clubBusy = false;
+    editingClubId = null;
+    if (clubModalTitle) clubModalTitle.textContent = 'Create a club';
+    if (clubModalLead) {
+      clubModalLead.textContent = 'Any signed-in reader can start a club; it is listed straight away. Tell people which city you meet in, or make it fully online.';
+    }
     if (clubSubmitButton) {
       clubSubmitButton.disabled = false;
       clubSubmitButton.textContent = 'Create club';
@@ -697,6 +721,56 @@
     resetClubForm();
     openModal(clubModal);
     if (clubNameInput) clubNameInput.focus();
+  }
+
+  function clubById(id) {
+    return allClubs().filter(function (club) {
+      return club.id === id;
+    })[0] || null;
+  }
+
+  function openEditClub(club) {
+    if (!club || !club.mine) return;
+    if (!ADM.auth.getUser()) {
+      promptLogin('Log in first to manage your clubs.');
+      return;
+    }
+    resetClubForm();
+    editingClubId = club.id;
+    if (clubModalTitle) clubModalTitle.textContent = 'Edit club';
+    if (clubModalLead) clubModalLead.textContent = 'Update this club — changes appear on the Clubs page straight away.';
+    if (clubSubmitButton) clubSubmitButton.textContent = 'Save changes';
+    if (clubNameInput) clubNameInput.value = club.name || '';
+    var mode = club.mode === 'online' ? 'online' : 'in_person';
+    var radio = clubForm ? clubForm.querySelector('input[name="club-mode"][value="' + mode + '"]') : null;
+    if (radio) radio.checked = true;
+    if (clubCityInput) clubCityInput.value = club.city || '';
+    if (clubLevelInput) clubLevelInput.value = club.level || 'All levels';
+    if (clubScheduleInput) clubScheduleInput.value = club.schedule || '';
+    if (clubPlaceInput) clubPlaceInput.value = club.place || '';
+    if (clubBlurbInput) clubBlurbInput.value = club.blurb || '';
+    syncClubModeFields();
+    setClubFormError('');
+    openModal(clubModal);
+    if (clubNameInput) clubNameInput.focus();
+  }
+
+  function openClubDeleteConfirm(club) {
+    if (!club || !club.mine || !clubDeleteModal) return;
+    if (!ADM.auth.getUser()) {
+      promptLogin('Log in first to manage your clubs.');
+      return;
+    }
+    pendingClubDelete = club;
+    if (clubDeleteTarget) {
+      clubDeleteTarget.textContent = club.name || '';
+      clubDeleteTarget.hidden = !club.name;
+    }
+    if (confirmClubDeleteButton) {
+      confirmClubDeleteButton.disabled = false;
+      confirmClubDeleteButton.textContent = 'Delete club';
+    }
+    openModal(clubDeleteModal);
   }
 
   function renderNews() {
@@ -798,12 +872,24 @@
 
   if (clubsGrid) {
     clubsGrid.addEventListener('click', function (event) {
+      var editButton = event.target.closest('[data-edit-club]');
+      if (editButton) {
+        var editClub = clubById(editButton.dataset.editClub);
+        if (editClub) openEditClub(editClub);
+        return;
+      }
+
+      var deleteButton = event.target.closest('[data-delete-club]');
+      if (deleteButton) {
+        var deleteClub = clubById(deleteButton.dataset.deleteClub);
+        if (deleteClub) openClubDeleteConfirm(deleteClub);
+        return;
+      }
+
       var button = event.target.closest('[data-join]');
       if (!button) return;
 
-      var club = allClubs().filter(function (item) {
-        return item.id === button.dataset.join;
-      })[0];
+      var club = clubById(button.dataset.join);
       var user = ADM.auth.getUser();
 
       if (!user) {
@@ -815,6 +901,47 @@
       button.disabled = true;
       button.textContent = 'Joined';
       toast('You are registered for ' + club.name + ', ' + user.username + '. See you there!', 'success');
+    });
+  }
+
+  if (confirmClubDeleteButton) {
+    confirmClubDeleteButton.addEventListener('click', function () {
+      if (!pendingClubDelete || confirmClubDeleteButton.disabled) return;
+      var club = pendingClubDelete;
+      confirmClubDeleteButton.disabled = true;
+      confirmClubDeleteButton.textContent = 'Deleting…';
+
+      ADM.auth.deleteClub(club.id).then(function () {
+        pendingClubDelete = null;
+        remoteClubs = remoteClubs.filter(function (item) {
+          return item.id !== club.id;
+        });
+        if (editingClubId === club.id) editingClubId = null;
+        renderClubs();
+        renderHome();
+        closeModal(clubDeleteModal);
+        toast('Club deleted.', 'success');
+      }).catch(function (err) {
+        confirmClubDeleteButton.disabled = false;
+        confirmClubDeleteButton.textContent = 'Delete club';
+        if (err && err.code === 'invalid_session') {
+          pendingClubDelete = null;
+          closeModal(clubDeleteModal);
+          promptLogin('Your session expired — log in again to manage your clubs.');
+          return;
+        }
+        if (err && err.code === 'club_not_found') {
+          pendingClubDelete = null;
+          remoteClubs = remoteClubs.filter(function (item) {
+            return item.id !== club.id;
+          });
+          renderClubs();
+          closeModal(clubDeleteModal);
+          toast('That club was already deleted.', 'info');
+          return;
+        }
+        toast(err && err.message ? err.message : 'Could not delete the club. Try again.', 'error');
+      });
     });
   }
 
@@ -859,12 +986,14 @@
 
       setClubFormError('');
       clubBusy = true;
+      var isEdit = Boolean(editingClubId);
+      var editId = editingClubId;
       if (clubSubmitButton) {
         clubSubmitButton.disabled = true;
-        clubSubmitButton.textContent = 'Creating…';
+        clubSubmitButton.textContent = isEdit ? 'Saving…' : 'Creating…';
       }
 
-      ADM.auth.createClub({
+      var payload = {
         name: name,
         mode: mode,
         city: city,
@@ -872,30 +1001,50 @@
         schedule: schedule,
         place: place,
         blurb: blurb
-      }).then(function (club) {
-        if (!club) throw new Error('The server did not return the new club.');
-        remoteClubs.unshift(club);
+      };
+      var action = isEdit ? ADM.auth.updateClub(editId, payload) : ADM.auth.createClub(payload);
+
+      action.then(function (club) {
+        if (!club) throw new Error('The server did not return the club.');
+        if (isEdit) {
+          var replaced = false;
+          remoteClubs = remoteClubs.map(function (item) {
+            if (item.id === club.id) {
+              replaced = true;
+              return club;
+            }
+            return item;
+          });
+          if (!replaced) remoteClubs.unshift(club);
+        } else {
+          remoteClubs.unshift(club);
+        }
         renderClubs();
         renderHome();
         clubBusy = false;
         if (clubSubmitButton) {
           clubSubmitButton.disabled = false;
-          clubSubmitButton.textContent = 'Create club';
+          clubSubmitButton.textContent = isEdit ? 'Save changes' : 'Create club';
         }
         closeModal(clubModal);
-        toast('Club created — ' + club.name + ' is now listed on the Clubs page.', 'success');
+        toast(
+          isEdit
+            ? 'Club updated — ' + club.name + '.'
+            : 'Club created — ' + club.name + ' is now listed on the Clubs page.',
+          'success'
+        );
       }).catch(function (err) {
         clubBusy = false;
         if (clubSubmitButton) {
           clubSubmitButton.disabled = false;
-          clubSubmitButton.textContent = 'Create club';
+          clubSubmitButton.textContent = isEdit ? 'Save changes' : 'Create club';
         }
         if (err && err.code === 'invalid_session') {
           closeModal(clubModal);
-          promptLogin('Your session expired — log in again to create a club.');
+          promptLogin('Your session expired — log in again to manage your clubs.');
           return;
         }
-        setClubFormError(err && err.message ? err.message : 'Could not create the club. Try again.');
+        setClubFormError(err && err.message ? err.message : (isEdit ? 'Could not update the club. Try again.' : 'Could not create the club. Try again.'));
       });
     });
   }
@@ -2070,7 +2219,6 @@
   /* ----------------------------------------------------------------- init */
 
   renderClubs();
-  loadClubs();
   renderNews();
   renderServices();
   renderGuidelines();
