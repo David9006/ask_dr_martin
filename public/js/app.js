@@ -500,14 +500,15 @@
   function orderedClubs() {
     var keys = locationCityKeys();
     function rank(club) {
+      if (club.mine) return 0;
       if (keys.length) {
         if (club.mode !== 'online') {
           var key = normalizeCityName(club.city);
-          if (key && keys.indexOf(key) !== -1) return 0;
+          if (key && keys.indexOf(key) !== -1) return 1;
         }
-        return club.mode === 'online' ? 1 : 2;
+        return club.mode === 'online' ? 2 : 3;
       }
-      return club.mode === 'online' ? 0 : 1;
+      return club.mode === 'online' ? 1 : 2;
     }
     return allClubs()
       .map(function (club, index) { return { club: club, index: index }; })
