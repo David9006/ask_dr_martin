@@ -283,7 +283,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 
 1. 先把结尾 `Best Regards,\nDr. Martin` 之类的署名拆成独立段落；
 2. `extractMath` 在 Markdown 解析前把数学段抽成占位符：支持 `$...$`、`$$...$$`、`\(...\)`、`\[...\]` 以及不带 `$` 的 `\ce{...}`/`\pu{...}`；代码跨度/代码块里的 `$` 不处理；`$5 and $10` 这类金额按普通文本；公式内的 `*`、`_`、反斜杠不会干扰 Markdown；
-3. marked GFM 解析 → DOMPurify 清洗（`USE_PROFILES: html`；禁止 `style`/`id` 属性以及 `script`/`form`/`img`/`video`/`iframe` 等标签；外链自动加 `target="_blank" rel="noopener noreferrer"`）；`renderInline()` 走 `marked.parseInline` + 同样的清洗，供 guidelines 的弹窗标题与分区标题使用；
+3. marked GFM 解析 → DOMPurify 清洗（`USE_PROFILES: html`；禁止 `style`/`id` 属性以及 `script`/`form`/`img`/`video`/`iframe` 等标签；外链自动加 `target="_blank" rel="noopener noreferrer"`）；`markdown.js` 初始化时关闭 marked 的 block-HTML tokenizer，避免 `<script>...</script>**bold**` 这类行首原始 HTML 把同行后面的 Markdown 当成原始块文本吞掉，Markdown 照常解析后再由 DOMPurify 移除危险标签；`renderInline()` 走 `marked.parseInline` + 同样的清洗，供 guidelines 的弹窗标题与分区标题使用；
 4. 占位符用 `katex.renderToString` 还原（`throwOnError: false`，`trust: false`，错误公式显示为错误文本而不是让页面崩溃）；
 5. DOM 后处理：把最后一个 `Dr. Martin` 段落标为 `.answer-signature`，把正文中的 “click here” 和 `#guidelines` 链接接到 guidelines 弹窗；
 6. 首页 “Latest answer” 预览用 `ADM.markdown.toPlainText()` 去掉格式后截断。
@@ -666,7 +666,7 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 
 1. Split a trailing sign-off such as `Best Regards,\nDr. Martin` into separate paragraphs.
 2. `extractMath` replaces maths with placeholders before Markdown parsing: `$...$`, `$$...$$`, `\(...\)`, `\[...\]` and bare `\ce{...}` / `\pu{...}`; `$` inside code spans/blocks is untouched; money such as `$5 and $10` stays text; `*`, `_` and backslashes inside formulas no longer confuse Markdown.
-3. Parse GFM with marked → sanitise with DOMPurify (`USE_PROFILES: html`; forbids `style`/`id` attributes and tags such as `script`, `form`, `img`, `video`, `iframe`; external links get `target="_blank" rel="noopener noreferrer"`). `renderInline()` uses `marked.parseInline` with the same sanitising and powers the guidelines modal title and section headings.
+3. Parse GFM with marked → sanitise with DOMPurify (`USE_PROFILES: html`; forbids `style`/`id` attributes and tags such as `script`, `form`, `img`, `video`, `iframe`; external links get `target="_blank" rel="noopener noreferrer"`). `markdown.js` disables marked's block-HTML tokenizer on startup so raw HTML at the start of a line (e.g. `<script>...</script>**bold**`) no longer swallows the Markdown after it as opaque block text: Markdown is parsed normally and DOMPurify then removes unsafe tags. `renderInline()` uses `marked.parseInline` with the same sanitising and powers the guidelines modal title and section headings.
 4. Restore placeholders with `katex.renderToString` (`throwOnError: false`, `trust: false`), so broken formulas render as error text instead of crashing.
 5. DOM post-processing marks the final `Dr. Martin` paragraph as `.answer-signature` and wires “click here” and `#guidelines` links to the guidelines modal.
 6. The home “Latest answer” preview runs `ADM.markdown.toPlainText()` before truncating.

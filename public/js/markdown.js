@@ -6,6 +6,19 @@
   var SIGN_OFF_LINE =
     /^([ \t]*(?:[*_]{1,2})?(?:best|kind|warm|warmest)?[ \t]*(?:regards|wishes)[ \t]*,?(?:[*_]{1,2})?[ \t]*)\r?\n(?=[ \t]*(?:[*_]{1,2})?Dr\.?[ \t]+Martin\b)/gim;
 
+  if (window.marked && typeof window.marked.use === 'function') {
+    // Let Markdown after a raw HTML tag on the same line still render; returning
+    // undefined bypasses marked's block-HTML tokenizer (false falls back to it).
+    // DOMPurify still sanitises every HTML tag afterwards.
+    window.marked.use({
+      tokenizer: {
+        html: function () {
+          return undefined;
+        }
+      }
+    });
+  }
+
   function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, function (ch) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
