@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS club_members (
   PRIMARY KEY (club_id, user_id)
 );
 
+-- One-off migration markers and small app-wide metadata.
+CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS answers_user_question ON answers (user_id, lower(question));
 CREATE INDEX IF NOT EXISTS answers_user_created ON answers (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);

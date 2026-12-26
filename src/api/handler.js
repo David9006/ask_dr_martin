@@ -49,6 +49,11 @@ const CLUB_MEMBERS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS club_members (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (club_id, user_id)
 )`;
+const APP_META_TABLE_SQL = `CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+)`;
+const CLUB_CITY_MIGRATION_KEY = 'clubs.city.normalized.v1';
 
 // The four sample clubs from the textbook are seeded as official, open clubs
 // hosted by a disabled system account so membership works like any other club.
@@ -144,10 +149,50 @@ async function seedOfficialClubs(db) {
   }
 }
 
+async function normalizeExistingClubCities(db) {
+  const done = await db
+    .prepare('SELECT value FROM app_meta WHERE key = ?')
+    .bind(CLUB_CITY_MIGRATION_KEY)
+    .first();
+  if (done) return;
+
+  const { results } = await db
+    .prepare("SELECT id, city FROM clubs WHERE mode = 'in_person' AND city IS NOT NULL AND trim(city) != ''")
+    .all();
+  const rows = results || [];
+  const unique = [];
+  for (const row of rows) {
+    const raw = cleanSingleLine(row.city);
+    if (raw && unique.indexOf(raw) === -1) unique.push(raw);
+  }
+
+  const resolved = new Map();
+  for (const raw of unique) {
+    const result = await resolveCityByMap(raw);
+    if (result.error === 'unavailable') return;
+    if (result.city) resolved.set(raw, result.city);
+  }
+
+  for (const row of rows) {
+    const raw = cleanSingleLine(row.city);
+    const city = resolved.get(raw);
+    if (city && city !== row.city) {
+      await db.prepare('UPDATE clubs SET city = ? WHERE id = ?').bind(city, row.id).run();
+    }
+  }
+
+  await db
+    .prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)')
+    .bind(CLUB_CITY_MIGRATION_KEY, new Date().toISOString())
+    .run();
+}
+
 async function ensureClubsSchema(db) {
   if (clubsSchemaReady) return;
   await ensureTable(db, 'clubs', CLUBS_TABLE_SQL);
   await ensureTable(db, 'club_members', CLUB_MEMBERS_TABLE_SQL);
+  await ensureTable(db, 'app_meta', APP_META_TABLE_SQL);
+  await normalizeExistingClubCities(db);
   await seedOfficialClubs(db);
   // Existing clubs created before club_members existed still need an owner row.
   await db
