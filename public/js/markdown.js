@@ -193,23 +193,35 @@
     }).join('');
   }
 
+  function sanitizeHtml(html, fallback) {
+    if (window.DOMPurify && typeof window.DOMPurify.sanitize === 'function') {
+      return window.DOMPurify.sanitize(html, {
+        USE_PROFILES: { html: true },
+        FORBID_ATTR: ['style', 'id'],
+        FORBID_TAGS: [
+          'style', 'form', 'input', 'button', 'textarea', 'select', 'option',
+          'iframe', 'object', 'embed', 'img', 'picture', 'source', 'video', 'audio', 'canvas'
+        ]
+      });
+    }
+    // Without a sanitizer, refuse to trust raw HTML from the model.
+    return fallback;
+  }
+
   function markdownToHtml(text) {
     if (window.marked && typeof window.marked.parse === 'function') {
       var html = window.marked.parse(text, { gfm: true, breaks: false });
-      if (window.DOMPurify && typeof window.DOMPurify.sanitize === 'function') {
-        return window.DOMPurify.sanitize(html, {
-          USE_PROFILES: { html: true },
-          FORBID_ATTR: ['style', 'id'],
-          FORBID_TAGS: [
-            'style', 'form', 'input', 'button', 'textarea', 'select', 'option',
-            'iframe', 'object', 'embed', 'img', 'picture', 'source', 'video', 'audio', 'canvas'
-          ]
-        });
-      }
-      // Without a sanitizer, refuse to trust raw HTML from the model.
-      return fallbackParagraphs(text);
+      return sanitizeHtml(html, fallbackParagraphs(text));
     }
     return fallbackParagraphs(text);
+  }
+
+  function markdownInlineToHtml(text) {
+    if (window.marked && typeof window.marked.parseInline === 'function') {
+      var html = window.marked.parseInline(text, { gfm: true });
+      return sanitizeHtml(html, escapeHtml(text).replace(/\n/g, ' '));
+    }
+    return escapeHtml(text).replace(/\n/g, ' ');
   }
 
   function linkifyClickHere(root) {
@@ -291,6 +303,13 @@
     return root.innerHTML;
   }
 
+  function renderInline(text) {
+    var source = String(text == null ? '' : text);
+    var extracted = extractMath(source);
+    var html = markdownInlineToHtml(extracted.text);
+    return restoreMath(html, extracted.blocks);
+  }
+
   function mathToText(tex) {
     return String(tex)
       .replace(/\\(?:ce|pu)\{([\s\S]*)\}/g, '$1')
@@ -333,6 +352,7 @@
 
   ADM.markdown = {
     render: render,
+    renderInline: renderInline,
     toPlainText: toPlainText
   };
 })();

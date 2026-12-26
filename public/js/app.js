@@ -1076,12 +1076,29 @@
     }
   }
 
+  function renderGuidelineInline(text) {
+    var source = String(text == null ? '' : text);
+    if (ADM.markdown && typeof ADM.markdown.renderInline === 'function') {
+      return ADM.markdown.renderInline(source);
+    }
+    return escapeHtml(source);
+  }
+
+  function renderGuidelineBlock(text) {
+    if (ADM.markdown && typeof ADM.markdown.render === 'function') {
+      return ADM.markdown.render(text);
+    }
+    return escapeHtml(text);
+  }
+
   function renderGuidelines(guidelines) {
     var normalized = normalizeGuidelines(guidelines);
     if (guidelinesTitle) {
-      guidelinesTitle.textContent = normalized
-        ? (normalized.title || 'Guidelines for this question')
-        : 'Running guidelines';
+      guidelinesTitle.innerHTML = renderGuidelineInline(
+        normalized
+          ? (normalized.title || 'Guidelines for this question')
+          : 'Running guidelines'
+      );
     }
     if (guidelinesLead) {
       guidelinesLead.textContent = normalized
@@ -1093,9 +1110,9 @@
     guidelinesBody.innerHTML = sections.map(function (section) {
       return (
         '<section class="guideline">' +
-          (section.title ? '<h3>' + escapeHtml(section.title) + '</h3>' : '') +
+          (section.title ? '<h3>' + renderGuidelineInline(section.title) + '</h3>' : '') +
           '<ul>' + section.items.map(function (line) {
-            return '<li>' + escapeHtml(line) + '</li>';
+            return '<li>' + renderGuidelineBlock(line) + '</li>';
           }).join('') + '</ul>' +
         '</section>'
       );
