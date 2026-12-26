@@ -1,6 +1,5 @@
 import { fail, json, readJson, isEmail, normalizeEmail, bearerToken } from './http.js';
 import { hashPassword, verifyPassword, randomToken, sha256Hex, encryptSecret, decryptSecret } from './crypto.js';
-import { canonicalCityName } from './cities.js';
 
 const SESSION_DAYS = 30;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -232,6 +231,8 @@ export async function handleApi(request, env, options = {}) {
         return await createClub(request, db);
       case 'GET /geo/reverse':
         return await reverseGeocode(request);
+      case 'GET /geo/geocode':
+        return await geocodeCity(request);
       case 'GET /settings':
         return await getSettings(request, db, env.SETTINGS_KEY);
       case 'POST /settings':
@@ -859,7 +860,7 @@ function mapClub(row, viewerId) {
     id: row.id,
     name: row.name,
     mode: online ? 'online' : 'in_person',
-    city: online ? '' : canonicalCityName(row.city || ''),
+    city: online ? '' : row.city || '',
     level: row.level || 'All levels',
     schedule: row.schedule || '',
     place: row.place || '',
@@ -893,7 +894,7 @@ async function listClubs(request, db) {
   return json(200, { clubs: (results || []).map((row) => mapClub(row, viewerId)) });
 }
 
-function parseClubInput(body) {
+async function parseClubInput(body) {
   const name = cleanSingleLine(body.name);
   if (name.length < 3 || name.length > MAX_CLUB_NAME) {
     return { error: { code: 'invalid_club_name', message: `A club name needs 3 to ${MAX_CLUB_NAME} characters.` } };
@@ -915,12 +916,30 @@ function parseClubInput(body) {
         }
       };
     }
-    city = canonicalCityName(rawCity).slice(0, MAX_CLUB_CITY);
+    const resolved = await resolveCityByMap(rawCity);
+    if (resolved.error === 'unavailable') {
+      return {
+        error: {
+          status: 503,
+          code: 'city_lookup_failed',
+          message: 'The map service could not look up that city. Try again in a moment.'
+        }
+      };
+    }
+    if (!resolved.city) {
+      return {
+        error: {
+          code: 'invalid_city',
+          message: 'Could not find that city on the map. Check the spelling, or choose fully online.'
+        }
+      };
+    }
+    city = resolved.city.slice(0, MAX_CLUB_CITY);
     if (city.length < 2) {
       return {
         error: {
           code: 'invalid_city',
-          message: `Enter the city where the club meets (2 to ${MAX_CLUB_CITY} characters), or choose fully online.`
+          message: 'Could not find that city on the map. Check the spelling, or choose fully online.'
         }
       };
     }
@@ -954,8 +973,8 @@ async function createClub(request, db) {
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
 
   const body = await readJson(request);
-  const parsed = parseClubInput(body);
-  if (parsed.error) return fail(400, parsed.error.code, parsed.error.message);
+  const parsed = await parseClubInput(body);
+  if (parsed.error) return fail(parsed.error.status || 400, parsed.error.code, parsed.error.message);
   const club = parsed.club;
 
   await ensureClubsSchema(db);
@@ -993,8 +1012,8 @@ async function updateClub(request, db, id) {
   }
 
   const body = await readJson(request);
-  const parsed = parseClubInput(body);
-  if (parsed.error) return fail(400, parsed.error.code, parsed.error.message);
+  const parsed = await parseClubInput(body);
+  if (parsed.error) return fail(parsed.error.status || 400, parsed.error.code, parsed.error.message);
   const club = parsed.club;
 
   await db
@@ -1316,6 +1335,14 @@ async function removeClubMember(request, db, id, memberId) {
 const GEOCODE_TIMEOUT_MS = 5500;
 const BIGDATACLOUD_REVERSE = 'https://api.bigdatacloud.net/data/reverse-geocode-client';
 const PHOTON_REVERSE = 'https://photon.komoot.io/reverse';
+const PHOTON_SEARCH = 'https://photon.komoot.io/api';
+const NOMINATIM_SEARCH = 'https://nominatim.openstreetmap.org/search';
+const NOMINATIM_HEADERS = {
+  Accept: 'application/json',
+  'User-Agent': 'AskDrMartin/1.0 (club city lookup)'
+};
+const CITY_LOOKUP_CACHE_MAX = 200;
+const cityLookupCache = new Map();
 
 async function fetchJsonWithTimeout(endpoint, options) {
   const controller = new AbortController();
@@ -1346,7 +1373,139 @@ async function fetchPhotonCity(lat, lon) {
   const payload = await fetchJsonWithTimeout(endpoint, { headers: { Accept: 'application/json' } });
   const feature = payload && Array.isArray(payload.features) ? payload.features[0] : null;
   const props = feature && feature.properties ? feature.properties : null;
-  return cleanSingleLine(props && (props.city || props.locality || props.district)).slice(0, MAX_CLUB_CITY);
+  return cleanSingleLine(props && (props.city || props.name || props.locality || props.district)).slice(0, MAX_CLUB_CITY);
+}
+
+function forwardCityName(props) {
+  return cleanSingleLine(props && (props.name || props.city || props.state)).slice(0, MAX_CLUB_CITY);
+}
+
+function simpleCityKey(value) {
+  var text = cleanSingleLine(value).toLowerCase();
+  try {
+    text = text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  } catch (err) {
+    /* ignore */
+  }
+  return text.replace(/[^a-z0-9]+/g, '');
+}
+
+function chooseStandardCity(forwardCity, reversedCity) {
+  const forward = cleanSingleLine(forwardCity);
+  const reversed = cleanSingleLine(reversedCity);
+  if (!forward) return reversed;
+  if (!reversed) return forward;
+  const fk = simpleCityKey(forward);
+  const rk = simpleCityKey(reversed);
+  if (fk && rk && fk !== rk && (fk.indexOf(rk) !== -1 || rk.indexOf(fk) !== -1)) {
+    return forward.length <= reversed.length ? forward : reversed;
+  }
+  return reversed;
+}
+
+async function fetchPhotonForwardPlace(query) {
+  const endpoint =
+    `${PHOTON_SEARCH}?q=${encodeURIComponent(query)}&lang=en&limit=5&osm_tag=place`;
+  const payload = await fetchJsonWithTimeout(endpoint, { headers: { Accept: 'application/json' } });
+  if (!payload || !Array.isArray(payload.features)) return null;
+  const feature = payload.features.find(function (item) {
+    return item && item.geometry && Array.isArray(item.geometry.coordinates) && item.geometry.coordinates.length >= 2;
+  });
+  if (!feature) return { notFound: true };
+  const lon = Number(feature.geometry.coordinates[0]);
+  const lat = Number(feature.geometry.coordinates[1]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return { notFound: true };
+  return { lat, lon, city: forwardCityName(feature.properties || {}) };
+}
+
+async function fetchNominatimForwardPlace(query) {
+  const endpoint =
+    `${NOMINATIM_SEARCH}?q=${encodeURIComponent(query)}&format=jsonv2&limit=1` +
+    '&addressdetails=1&accept-language=en';
+  const payload = await fetchJsonWithTimeout(endpoint, { headers: NOMINATIM_HEADERS });
+  if (!Array.isArray(payload)) return null;
+  if (!payload.length) return { notFound: true };
+  const first = payload[0] || {};
+  const lat = Number(first.lat);
+  const lon = Number(first.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return { notFound: true };
+  const address = first.address || {};
+  const city = cleanSingleLine(
+    address.city || address.town || address.municipality || address.village ||
+    first.name || address.state || first.display_name || ''
+  ).slice(0, MAX_CLUB_CITY);
+  return { lat, lon, city };
+}
+
+async function fetchPhotonReverseCity(lat, lon) {
+  const endpoint =
+    `${PHOTON_REVERSE}?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&lang=en`;
+  const payload = await fetchJsonWithTimeout(endpoint, { headers: { Accept: 'application/json' } });
+  const feature = payload && Array.isArray(payload.features) ? payload.features[0] : null;
+  const props = feature && feature.properties ? feature.properties : null;
+  return cleanSingleLine(props && (props.city || props.name || props.locality || props.state)).slice(0, MAX_CLUB_CITY);
+}
+
+function rememberCityLookup(keys, result) {
+  for (const key of keys) {
+    if (!key || cityLookupCache.has(key)) continue;
+    cityLookupCache.set(key, result);
+  }
+  while (cityLookupCache.size > CITY_LOOKUP_CACHE_MAX) {
+    const oldest = cityLookupCache.keys().next().value;
+    cityLookupCache.delete(oldest);
+  }
+}
+
+async function resolveCityByMap(rawCity) {
+  const query = cleanSingleLine(rawCity).slice(0, MAX_CLUB_CITY);
+  if (query.length < 2) return { error: 'invalid' };
+
+  const cacheKey = query.toLowerCase();
+  if (cityLookupCache.has(cacheKey)) return cityLookupCache.get(cacheKey);
+
+  let place = await fetchPhotonForwardPlace(query);
+  if (!place) place = await fetchNominatimForwardPlace(query);
+  if (!place) return { error: 'unavailable' };
+  if (place.notFound) return { error: 'not_found' };
+
+  let reversedCity = '';
+  if (Number.isFinite(place.lat) && Number.isFinite(place.lon)) {
+    reversedCity = await fetchPhotonReverseCity(place.lat, place.lon);
+    if (!reversedCity) reversedCity = await fetchReverseCity(place.lat, place.lon, 'en');
+  }
+  let city = cleanSingleLine(chooseStandardCity(place.city, reversedCity)).slice(0, MAX_CLUB_CITY);
+  if (!city) return { error: 'not_found' };
+
+  const result = {
+    city,
+    cityEn: city,
+    lat: place.lat,
+    lon: place.lon
+  };
+  rememberCityLookup([cacheKey, city.toLowerCase()], result);
+  return result;
+}
+
+async function geocodeCity(request) {
+  const url = new URL(request.url);
+  const query = cleanSingleLine(url.searchParams.get('city') || '').slice(0, MAX_CLUB_CITY);
+  if (query.length < 2) {
+    return fail(400, 'invalid_city', `Enter a city name (2 to ${MAX_CLUB_CITY} characters).`);
+  }
+  const resolved = await resolveCityByMap(query);
+  if (resolved.error === 'unavailable') {
+    return fail(503, 'city_lookup_failed', 'The map service could not look up that city. Try again in a moment.');
+  }
+  if (!resolved.city) {
+    return fail(404, 'city_not_found', 'Could not find that city on the map. Check the spelling.');
+  }
+  return json(200, {
+    city: resolved.city,
+    cityEn: resolved.cityEn || resolved.city,
+    lat: resolved.lat,
+    lon: resolved.lon
+  });
 }
 
 async function reverseGeocode(request) {
@@ -1359,12 +1518,12 @@ async function reverseGeocode(request) {
 
   const requested = String(url.searchParams.get('lang') || 'en').trim();
   const lang = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(requested) ? requested : 'en';
-  let city = canonicalCityName(await fetchReverseCity(lat, lon, lang));
-  let cityEn = /^en\b/i.test(lang) ? city : canonicalCityName(await fetchReverseCity(lat, lon, 'en'));
-  if (!city) {
-    const fallback = canonicalCityName(await fetchPhotonCity(lat, lon));
+  let city = await fetchReverseCity(lat, lon, lang);
+  let cityEn = /^en\b/i.test(lang) ? city : await fetchReverseCity(lat, lon, 'en');
+  if (!city || !cityEn) {
+    const fallback = await fetchPhotonCity(lat, lon);
     if (fallback) {
-      city = fallback;
+      if (!city) city = fallback;
       if (!cityEn) cityEn = fallback;
     }
   }

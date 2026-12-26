@@ -318,6 +318,17 @@
     });
   }
 
+  function resolveCity(city) {
+    return request('/api/geo/geocode?city=' + encodeURIComponent(city)).then(function (payload) {
+      return {
+        city: payload.city || '',
+        cityEn: payload.cityEn || payload.city || '',
+        lat: payload.lat,
+        lon: payload.lon
+      };
+    });
+  }
+
   function getSettings() {
     return request('/api/settings').then(function (payload) {
       return payload.settings || null;
@@ -364,6 +375,7 @@
     updateClubMemberRole: updateClubMemberRole,
     removeClubMember: removeClubMember,
     reverseGeocode: reverseGeocode,
+    resolveCity: resolveCity,
     getSettings: getSettings,
     saveSettings: saveSettings
   };

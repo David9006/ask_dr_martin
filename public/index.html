@@ -340,7 +340,8 @@
         <div class="form-row" id="club-city-row">
           <label for="club-city">City</label>
           <input id="club-city" name="city" type="text" maxlength="80" autocomplete="off" placeholder="e.g. London">
-          <p class="form-hint">City-level only — e.g. London, not a street or postcode. City names are standardised (e.g. 北京 / 北京市 → Beijing). This is how readers in that city find your club first.</p>
+          <p class="form-hint">City-level only — e.g. London, not a street or postcode. When you leave this field, the city is looked up on the map and replaced with its standard name. This is how readers in that city find your club first.</p>
+          <p class="form-hint city-lookup-status" id="club-city-status" role="status" hidden></p>
         </div>
 
         <div class="form-row">
@@ -427,7 +428,6 @@
 <script src="js/ai.js"></script>
 <script src="js/auth.js"></script>
 <script src="js/markdown.js"></script>
-<script src="js/cities.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

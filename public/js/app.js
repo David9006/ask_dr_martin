@@ -437,6 +437,7 @@
   var clubNameInput = $('#club-name');
   var clubCityRow = $('#club-city-row');
   var clubCityInput = $('#club-city');
+  var clubCityStatus = $('#club-city-status');
   var clubLevelInput = $('#club-level');
   var clubScheduleInput = $('#club-schedule');
   var clubPlaceInput = $('#club-place');
@@ -450,6 +451,7 @@
   var remoteClubs = [];
   var clubLocation = { status: 'idle', city: '', cityEn: '', message: '' };
   var clubGeoRun = 0;
+  var clubCityLookupRun = 0;
   var clubBusy = false;
   var editingClubId = null;
   var clubModalMode = 'create';
@@ -479,14 +481,12 @@
     return remoteClubs.concat(fallback);
   }
 
-  function canonicalCityName(value) {
-    if (typeof ADM.canonicalCityName === 'function') return ADM.canonicalCityName(value);
+  function cleanCityName(value) {
     return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
   }
 
   function normalizeCityName(value) {
-    if (typeof ADM.cityKey === 'function') return ADM.cityKey(value);
-    var text = String(value || '').trim();
+    var text = cleanCityName(value);
     try {
       text = text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
     } catch (err) {
@@ -508,7 +508,7 @@
     if (clubLocation.status !== 'ready') return [];
     var keys = [];
     [clubLocation.city, clubLocation.cityEn].forEach(function (name) {
-      var key = normalizeCityName(canonicalCityName(name));
+      var key = normalizeCityName(name);
       if (key && keys.indexOf(key) === -1) keys.push(key);
     });
     return keys;
@@ -516,7 +516,7 @@
 
   function clubIsNearby(club) {
     if (!club || club.mode === 'online') return false;
-    var key = normalizeCityName(canonicalCityName(club.city));
+    var key = normalizeCityName(cleanCityName(club.city));
     return Boolean(key) && locationCityKeys().indexOf(key) !== -1;
   }
 
@@ -530,7 +530,7 @@
     function locationRank(club) {
       if (keys.length) {
         if (club.mode !== 'online') {
-          var key = normalizeCityName(canonicalCityName(club.city));
+          var key = normalizeCityName(cleanCityName(club.city));
           if (key && keys.indexOf(key) !== -1) return 0;
         }
         return club.mode === 'online' ? 1 : 2;
@@ -551,7 +551,7 @@
 
   function clubWhere(club) {
     if (club.mode === 'online') return club.place || 'Online';
-    return [canonicalCityName(club.city), club.place].filter(Boolean).join(' · ');
+    return [cleanCityName(club.city), club.place].filter(Boolean).join(' · ');
   }
 
   function renderClubLocation() {
@@ -587,7 +587,7 @@
     clubsGrid.innerHTML = orderedClubs().map(function (club) {
       var online = club.mode === 'online';
       var nearby = clubIsNearby(club);
-      var cityLabel = canonicalCityName(club.city);
+      var cityLabel = cleanCityName(club.city);
       var isOwner = Boolean(club.mine || club.myRole === 'owner');
       var isJoined = !isOwner && club.myStatus === 'active';
       var isPending = club.myStatus === 'pending';
@@ -708,16 +708,16 @@
       ADM.auth.reverseGeocode(coords.latitude, coords.longitude).then(function (place) {
         if (run !== clubGeoRun) return;
         var rawCity = place && place.city ? String(place.city).trim() : '';
-        var city = canonicalCityName(rawCity);
+        var rawCityEn = place && place.cityEn ? String(place.cityEn).trim() : '';
+        var city = cleanCityName(rawCityEn || rawCity);
         if (!city) {
           applyClubLocationFailure(run, 'We could not identify your city.');
           return;
         }
-        var cityEn = canonicalCityName((place && place.cityEn) || rawCity) || city;
         clubLocation = {
           status: 'ready',
           city: city,
-          cityEn: cityEn,
+          cityEn: city,
           message: ''
         };
         renderClubs();
@@ -749,10 +749,55 @@
     clubFormError.hidden = !message;
   }
 
+  function setClubCityStatus(message, isError) {
+    if (!clubCityStatus) return;
+    clubCityStatus.textContent = message || '';
+    clubCityStatus.hidden = !message;
+    clubCityStatus.classList.toggle('is-error', Boolean(isError));
+  }
+
+  function lookupClubCityOnMap() {
+    if (!clubCityInput || clubFormReadonly || currentClubMode() !== 'in_person') return Promise.resolve('');
+    var raw = cleanCityName(clubCityInput.value);
+    if (raw.length < 2) {
+      setClubCityStatus('', false);
+      return Promise.resolve('');
+    }
+    var run = ++clubCityLookupRun;
+    setClubCityStatus('Looking up "' + raw + '" on the map…', false);
+    return ADM.auth.resolveCity(raw).then(function (place) {
+      if (run !== clubCityLookupRun) return '';
+      var city = cleanCityName(place && place.city);
+      if (!city) {
+        setClubCityStatus('Could not find that city on the map. Check the spelling.', true);
+        return '';
+      }
+      if (clubCityInput && cleanCityName(clubCityInput.value) === raw) {
+        clubCityInput.value = city;
+      }
+      setClubCityStatus('Map city: ' + city, false);
+      return city;
+    }).catch(function (err) {
+      if (run !== clubCityLookupRun) return '';
+      if (err && err.code === 'city_not_found') {
+        setClubCityStatus('Could not find that city on the map. Check the spelling.', true);
+      } else if (err && err.code === 'offline') {
+        setClubCityStatus('Could not reach the map service. Try again in a moment.', true);
+      } else {
+        setClubCityStatus(err && err.message ? err.message : 'Could not look up that city on the map.', true);
+      }
+      return '';
+    });
+  }
+
   function syncClubModeFields() {
     var online = currentClubMode() === 'online';
     if (clubCityRow) clubCityRow.hidden = online;
     if (clubCityInput) clubCityInput.disabled = online;
+    if (online) {
+      clubCityLookupRun += 1;
+      setClubCityStatus('', false);
+    }
     if (clubPlaceLabel) {
       clubPlaceLabel.innerHTML = online
         ? 'How to join online <span class="label-note">(optional)</span>'
@@ -783,7 +828,9 @@
     var mode = club.mode === 'online' ? 'online' : 'in_person';
     var radio = clubForm ? clubForm.querySelector('input[name="club-mode"][value="' + mode + '"]') : null;
     if (radio) radio.checked = true;
-    if (clubCityInput) clubCityInput.value = canonicalCityName(club.city || '');
+    if (clubCityInput) clubCityInput.value = cleanCityName(club.city || '');
+    clubCityLookupRun += 1;
+    setClubCityStatus('', false);
     if (clubLevelInput) clubLevelInput.value = club.level || 'All levels';
     if (clubScheduleInput) clubScheduleInput.value = club.schedule || '';
     if (clubPlaceInput) clubPlaceInput.value = club.place || '';
@@ -815,10 +862,12 @@
       clubSubmitButton.textContent = 'Create club';
     }
     setClubFormReadonly(false);
+    clubCityLookupRun += 1;
+    setClubCityStatus('', false);
     if (clubCityInput) {
       clubCityInput.value = '';
       if (clubLocation.status === 'ready' && clubLocation.city) {
-        clubCityInput.value = canonicalCityName(clubLocation.city);
+        clubCityInput.value = cleanCityName(clubLocation.city);
       }
     }
     syncClubModeFields();
@@ -1324,11 +1373,7 @@
   }
   if (clubCityInput) {
     clubCityInput.addEventListener('blur', function () {
-      if (clubFormReadonly) return;
-      var raw = clubCityInput.value.trim();
-      if (!raw) return;
-      var canonical = canonicalCityName(raw);
-      if (canonical && canonical !== raw) clubCityInput.value = canonical;
+      lookupClubCityOnMap();
     });
   }
   if (clubForm) {
@@ -1338,8 +1383,12 @@
         setClubFormError('');
       });
     });
-    clubForm.addEventListener('input', function () {
+    clubForm.addEventListener('input', function (event) {
       if (clubFormError && !clubFormError.hidden) setClubFormError('');
+      if (event.target === clubCityInput) {
+        clubCityLookupRun += 1;
+        setClubCityStatus('', false);
+      }
     });
     clubForm.addEventListener('submit', function (event) {
       event.preventDefault();
@@ -1347,7 +1396,7 @@
 
       var name = clubNameInput ? clubNameInput.value.trim() : '';
       var mode = currentClubMode();
-      var city = mode === 'in_person' && clubCityInput ? canonicalCityName(clubCityInput.value) : '';
+      var city = mode === 'in_person' && clubCityInput ? cleanCityName(clubCityInput.value) : '';
       var level = clubLevelInput ? clubLevelInput.value : 'All levels';
       var schedule = clubScheduleInput ? clubScheduleInput.value.trim() : '';
       var place = clubPlaceInput ? clubPlaceInput.value.trim() : '';

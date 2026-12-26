@@ -1597,6 +1597,18 @@ main {
   margin: 5px 0 0;
 }
 
+.form-row .city-lookup-status {
+  color: #14506d;
+}
+
+.form-row .city-lookup-status.is-error {
+  color: #9b342b;
+}
+
+.city-lookup-status[hidden] {
+  display: none;
+}
+
 .form-row label {
   display: block;
   margin-bottom: 5px;
