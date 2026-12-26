@@ -584,7 +584,6 @@
       var isOwner = Boolean(club.mine || club.myRole === 'owner');
       var isJoined = !isOwner && club.myStatus === 'active';
       var isPending = club.myStatus === 'pending';
-      var canManage = Boolean(club.canManage && ADM.auth.getUser());
       var memberCount = Number(club.memberCount) || 0;
       var pendingCount = Number(club.pendingCount) || 0;
       var badges = [];
@@ -604,31 +603,21 @@
       }
       badges.push('<span class="badge plain">' + escapeHtml(club.level || 'All levels') + '</span>');
 
-      var membersButton = '<button class="btn ghost small" type="button" data-view-members="' + escapeHtml(club.id) + '">Members (' + memberCount + ')</button>';
       var actions = '';
       if (isOwner) {
         actions =
           '<button class="btn primary small" type="button" data-open-club-settings="' + escapeHtml(club.id) + '">Club settings</button>' +
-          membersButton +
           '<button class="btn ghost small danger" type="button" data-delete-club="' + escapeHtml(club.id) + '">Delete club</button>';
-      } else if (canManage) {
-        actions =
-          '<button class="btn primary small" type="button" data-open-club-settings="' + escapeHtml(club.id) + '">Club settings</button>' +
-          membersButton +
-          '<button class="btn ghost small" type="button" data-leave-club="' + escapeHtml(club.id) + '">Leave club</button>';
       } else if (isJoined) {
         actions =
-          membersButton +
+          '<button class="btn primary small" type="button" data-open-club-settings="' + escapeHtml(club.id) + '">Club settings</button>' +
           '<button class="btn ghost small" type="button" data-leave-club="' + escapeHtml(club.id) + '">Leave club</button>';
       } else if (isPending) {
         actions =
           '<button class="btn primary small" type="button" disabled>Request pending</button>' +
-          membersButton +
           '<button class="btn ghost small danger" type="button" data-leave-club="' + escapeHtml(club.id) + '">Cancel request</button>';
       } else {
-        actions =
-          '<button class="btn primary small" type="button" data-join="' + escapeHtml(club.id) + '">Join this club</button>' +
-          membersButton;
+        actions = '<button class="btn primary small" type="button" data-join="' + escapeHtml(club.id) + '">Join this club</button>';
       }
 
       return (
@@ -973,44 +962,34 @@
     if (!club || !clubModal) return;
     var user = ADM.auth.getUser();
     var isOwner = Boolean(club.mine || club.myRole === 'owner');
-    var canManage = Boolean(club.canManage && user);
-    if ((isOwner || canManage) && !user) {
-      promptLogin('Log in first to manage this club.');
+    var isMember = Boolean(club.myStatus === 'active');
+    if (!user) {
+      promptLogin('Log in and join this club to view its members.');
       return;
     }
+    if (!isOwner && !isMember) {
+      toast('Only club members can view this club\'s members.', 'error');
+      return;
+    }
+    var canManage = Boolean(club.canManage && user);
 
     resetClubForm();
     clubSettingsClubId = club.id;
+    clubModalMode = 'settings';
     fillClubForm(club);
-
-    if (isOwner || canManage) {
-      clubModalMode = 'settings';
-      editingClubId = isOwner ? club.id : null;
-      if (clubModalTabs) clubModalTabs.hidden = false;
-      if (clubModalTitle) clubModalTitle.textContent = 'Club settings';
-      if (clubModalLead) {
-        clubModalLead.textContent = isOwner
-          ? 'Edit this club\'s details and manage join requests and member roles.'
-          : 'Review this club\'s details and manage join requests and member roles.';
-      }
-      setClubFormReadonly(!isOwner);
-      if (clubSubmitButton) clubSubmitButton.textContent = isOwner ? 'Save changes' : '';
-      setClubModalTab(preferredTab === 'members' || !isOwner ? 'members' : 'details');
-      openModal(clubModal);
-      return;
-    }
-
-    clubModalMode = 'members';
-    editingClubId = null;
-    if (clubModalTabs) clubModalTabs.hidden = true;
-    if (clubDetailsPanel) clubDetailsPanel.hidden = true;
-    if (clubMembersPanel) clubMembersPanel.hidden = false;
-    if (clubModalTitle) clubModalTitle.textContent = 'Club members';
+    editingClubId = isOwner ? club.id : null;
+    if (clubModalTabs) clubModalTabs.hidden = false;
+    if (clubModalTitle) clubModalTitle.textContent = 'Club settings';
     if (clubModalLead) {
-      clubModalLead.textContent = 'Members of ' + club.name + '. Only the club owner and moderators can manage members.';
+      clubModalLead.textContent = isOwner
+        ? 'Edit this club\'s details and manage join requests and member roles.'
+        : canManage
+          ? 'Review this club\'s details and manage join requests and member roles.'
+          : 'View this club\'s details and members. Only the club owner and moderators can manage it.';
     }
-    clubMembersPayload = null;
-    loadClubMembers(club.id);
+    setClubFormReadonly(!isOwner);
+    if (clubSubmitButton) clubSubmitButton.textContent = isOwner ? 'Save changes' : '';
+    setClubModalTab(preferredTab === 'members' || !isOwner ? 'members' : 'details');
     openModal(clubModal);
   }
 
@@ -1138,13 +1117,6 @@
         return;
       }
 
-      var membersButton = event.target.closest('[data-view-members]');
-      if (membersButton) {
-        var membersClub = clubById(membersButton.dataset.viewMembers);
-        if (membersClub) openClubSettings(membersClub, 'members');
-        return;
-      }
-
       var deleteButton = event.target.closest('[data-delete-club]');
       if (deleteButton) {
         var deleteClub = clubById(deleteButton.dataset.deleteClub);
@@ -1163,10 +1135,9 @@
         var wasPending = leaveClub.myStatus === 'pending';
         leaveButton.disabled = true;
         ADM.auth.leaveClub(leaveClub.id).then(function (payload) {
-          if (payload && clubSettingsClubId === leaveClub.id && clubModal && !clubModal.hidden) {
-            handleMembersPayload(payload);
-          } else if (payload && payload.club) {
-            applyClubPayload(payload.club);
+          if (payload && payload.club) applyClubPayload(payload.club);
+          if (clubSettingsClubId === leaveClub.id && clubModal && !clubModal.hidden) {
+            closeModal(clubModal);
           }
           toast(wasPending ? 'Join request cancelled.' : 'You left ' + leaveClub.name + '.', 'success');
         }).catch(function (err) {

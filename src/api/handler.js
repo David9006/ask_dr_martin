@@ -1113,6 +1113,18 @@ async function loadClubForManagement(db, clubId, user) {
 async function getClubMembers(request, db, id) {
   await ensureClubsSchema(db);
   const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+  const club = await db.prepare('SELECT id, user_id FROM clubs WHERE id = ?').bind(id).first();
+  if (!club) return fail(404, 'club_not_found', 'That club no longer exists.');
+  if (Number(club.user_id) !== Number(user.id)) {
+    const membership = await db
+      .prepare('SELECT status FROM club_members WHERE club_id = ? AND user_id = ?')
+      .bind(id, user.id)
+      .first();
+    if (!membership || membership.status !== 'active') {
+      return fail(403, 'forbidden', 'Only club members can view the member list.');
+    }
+  }
   const payload = await buildMembersPayload(db, id, user);
   if (!payload) return fail(404, 'club_not_found', 'That club no longer exists.');
   return json(200, payload);
@@ -1135,11 +1147,13 @@ async function requestJoinClub(request, db, id) {
     .first();
   if (existing) {
     const payload = await buildMembersPayload(db, id, user);
+    const requestPending = existing.status === 'pending';
     return json(200, {
       ok: true,
-      requestPending: existing.status === 'pending',
-      alreadyMember: existing.status === 'active',
-      ...payload
+      requestPending,
+      alreadyMember: !requestPending,
+      ...payload,
+      ...(requestPending ? { members: [], pending: [] } : {})
     });
   }
 
@@ -1158,7 +1172,13 @@ async function requestJoinClub(request, db, id) {
     if (!/UNIQUE|PRIMARY/i.test(String(err && err.message))) throw err;
   }
   const payload = await buildMembersPayload(db, id, user);
-  return json(201, { ok: true, requestPending: !autoApprove, autoApproved: autoApprove, ...payload });
+  return json(201, {
+    ok: true,
+    requestPending: !autoApprove,
+    autoApproved: autoApprove,
+    ...payload,
+    ...(!autoApprove ? { members: [], pending: [] } : {})
+  });
 }
 
 async function leaveClub(request, db, id) {
@@ -1179,12 +1199,12 @@ async function leaveClub(request, db, id) {
   if (!existing) return fail(404, 'membership_not_found', 'You are not a member of this club.');
 
   await db.prepare('DELETE FROM club_members WHERE club_id = ? AND user_id = ?').bind(id, user.id).run();
-  const payload = await buildMembersPayload(db, id, user);
+  const row = await fetchClubRow(db, id, user.id);
   return json(200, {
     ok: true,
     left: existing.status === 'active',
     cancelled: existing.status === 'pending',
-    ...payload
+    club: row ? mapClub(row, user.id) : null
   });
 }
 
