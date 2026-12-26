@@ -1,5 +1,6 @@
 import { fail, json, readJson, isEmail, normalizeEmail, bearerToken } from './http.js';
 import { hashPassword, verifyPassword, randomToken, sha256Hex, encryptSecret, decryptSecret } from './crypto.js';
+import { canonicalCityName } from './cities.js';
 
 const SESSION_DAYS = 30;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -858,7 +859,7 @@ function mapClub(row, viewerId) {
     id: row.id,
     name: row.name,
     mode: online ? 'online' : 'in_person',
-    city: online ? '' : row.city || '',
+    city: online ? '' : canonicalCityName(row.city || ''),
     level: row.level || 'All levels',
     schedule: row.schedule || '',
     place: row.place || '',
@@ -905,8 +906,17 @@ function parseClubInput(body) {
 
   let city = '';
   if (mode === 'in_person') {
-    city = cleanSingleLine(body.city);
-    if (city.length < 2 || city.length > MAX_CLUB_CITY) {
+    const rawCity = cleanSingleLine(body.city);
+    if (rawCity.length < 2 || rawCity.length > MAX_CLUB_CITY) {
+      return {
+        error: {
+          code: 'invalid_city',
+          message: `Enter the city where the club meets (2 to ${MAX_CLUB_CITY} characters), or choose fully online.`
+        }
+      };
+    }
+    city = canonicalCityName(rawCity).slice(0, MAX_CLUB_CITY);
+    if (city.length < 2) {
       return {
         error: {
           code: 'invalid_city',
@@ -1349,10 +1359,10 @@ async function reverseGeocode(request) {
 
   const requested = String(url.searchParams.get('lang') || 'en').trim();
   const lang = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(requested) ? requested : 'en';
-  let city = await fetchReverseCity(lat, lon, lang);
-  let cityEn = /^en\b/i.test(lang) ? city : await fetchReverseCity(lat, lon, 'en');
+  let city = canonicalCityName(await fetchReverseCity(lat, lon, lang));
+  let cityEn = /^en\b/i.test(lang) ? city : canonicalCityName(await fetchReverseCity(lat, lon, 'en'));
   if (!city) {
-    const fallback = await fetchPhotonCity(lat, lon);
+    const fallback = canonicalCityName(await fetchPhotonCity(lat, lon));
     if (fallback) {
       city = fallback;
       if (!cityEn) cityEn = fallback;
