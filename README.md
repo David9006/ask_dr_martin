@@ -20,13 +20,13 @@
 | --- | --- |
 | 顶栏 | 五个标签页 **HOME / CLUBS / NEWS / SERVICES / Q&A**，支持鼠标、键盘 `←` `→` `Home` `End` 以及 `#qa` 这样的 hash 深链接；右侧是账户表单和 ⚙ User settings |
 | HOME | 医生简介、Answers on file / Clubs / Services 实时统计、Latest answer 卡片、四个入口卡片、最新两条新闻 |
-| CLUBS | 示例俱乐部 + 用户创建的 club；支持按定位优先显示同城 club，登录后可创建自己的 club（无需审核） |
+| CLUBS | 示例/官方 club + 用户创建的 club；自己的 → 已加入的 → 其他，支持创建、加入审核、退出、成员与角色管理（owner/moderator/member） |
 | NEWS | 诊所时间、社区活动等示例新闻 |
 | SERVICES | 在线问诊、体检、营养与恢复计划、跑步损伤筛查 |
 | Q&A | 默认显示公开问题列表，点某条问题进入回答视图，`← All questions` 返回列表 |
 | 横幅 | 课本原图的横幅 + 可交互的提问框；提交问题会自动切到 Q&A 并显示回答 |
 
-页面中的示例俱乐部、新闻、服务、跑步指南以及内置归档问答都是示例数据，集中在 `public/js/data.js`；用户创建的 club 存在 D1。
+示例俱乐部会作为官方 club（Dr. Martin）与用户创建的 club 一起存在 D1；新闻、服务、跑步指南以及内置归档问答仍是 `public/js/data.js` 中的示例数据。
 
 #### 快速开始
 
@@ -61,12 +61,13 @@ npm start
 
 #### Clubs 与定位
 
-- CLUBS 页面列出内置示例 club 和所有读者创建的 club。任何已登录用户都可以点 `Create a club` 创建自己的 club，创建后立即出现在列表里，**没有审核环节**。
-- 自己创建的 club 会带 `Your club` 标记，并提供 `Edit club` 和 `Delete club`：编辑可修改名称、城市/完全线上模式、级别、时间、地点和描述，保存后立即生效；删除会从所有读者的 Clubs 列表中移除，需在确认弹窗确认。其他用户看不到这两个按钮。
-- 创建时必须二选一：**In a city** 并填写城市（只填城市名，例如 `London`），或选择 **Fully online**（完全线上，不需要城市）。级别、时间、地点/加入方式、描述是可选项。
-- 自己创建的 club **永远排在最前面**；其余 club 按定位排序：打开 CLUBS 页面时会请求浏览器定位（Geolocation API），再通过 `/api/geo/reverse` 反查城市名，能获取定位时**同城市的线下 club 排在最前**，定位不可用或被拒绝时**完全线上的 club 排在最前**。可用 `Use my location` / `Try again` 手动重试。
+- CLUBS 页面列出内置示例/官方 club 和所有读者创建的 club。任何已登录用户都可以点 `Create a club` 创建自己的 club，创建后立即出现在列表里，**club 本身没有审核环节**。
+- **加入需要审核**：点 `Join this club` 会创建待审核申请，卡片显示 `Request pending`，可点 `Cancel request` 撤回；club 的 owner 或 moderator 在设置面板的 **Members** 标签中 `Approve` 或 `Reject`，通过后成为 `member`。内置官方示例 club 没有真人管理员，加入会立即生效。
+- **角色**：`owner`（创建者，唯一；可编辑基本信息、删除 club、管理成员；不能退出、降级或移除）、`moderator`（可审核加入申请、把 member 设为 moderator / 把 moderator 设为 member、移除成员；不能修改 owner 或 club 基本信息）、`member`（可查看成员列表并 `Leave club`）。未登录访客也可以查看成员列表。成员名单和角色是公开的。
+- **Club settings 设置面板**：自己的 club 卡片显示 `Your club` 以及 `Club settings`、`Members (N)`、`Delete club`。面板包含 **Club details**（仅 owner 可编辑名称、城市/完全线上、级别、时间、地点、描述；moderator 只读）和 **Members**（owner/moderator 可管理；其他人只读查看）。已加入的用户卡片显示 `Joined` 标记和 `Leave club`（moderator 另有 `Moderator` 标记和 `Club settings`）。
+- **排序**：自己的 club → 自己加入的 club（active）→ 其他 club；同一组内再按定位排序。打开 CLUBS 页面时会请求浏览器定位（Geolocation API），并通过 `/api/geo/reverse` 反查城市名：能获取定位时**同城市的线下 club 优先**，定位不可用或被拒绝时**完全线上 club 优先**。可用 `Use my location` / `Try again` 手动重试。
+- **创建**时必须二选一：**In a city** 并填写城市（只填城市名，例如 `London`），或选择 **Fully online**（完全线上，不需要城市）。级别、时间、地点/加入方式、描述是可选项。
 - 城市匹配忽略大小写、重音符号、标点和常见后缀（如 `City`、`市`），并同时匹配本地语言和英文城市名。
-- `Join this club` 仍是演示交互：需要登录，但不会写入服务器。
 
 #### 账户
 
@@ -136,7 +137,7 @@ public/                        Cloudflare Pages 的构建输出目录
   styles.css                   全部样式（响应式、Markdown/KaTeX 样式等）
   assets/hero-banner.jpg       横幅图（课本页面裁切修复，已获授权）
   js/config.js                 可选：window.ADM_API_BASE 指向另一个 API 域名
-  js/data.js                   静态数据：归档问答、俱乐部、新闻、服务、指南
+  js/data.js                   静态数据：归档问答、示例 club 后备、新闻、服务、指南
   js/ai.js                     AI 设置读写/迁移、system prompt、OpenAI 兼容请求与错误映射
   js/auth.js                   账户/问答/设置接口客户端、会话持久化
   js/markdown.js               Markdown + KaTeX(mhchem) 渲染、DOMPurify 清洗
@@ -154,7 +155,7 @@ src/api/                       可在 Workers 与 Node 间共享的 ES 模块
 server/                        本地开发用（不部署）
   dev.mjs                      静态文件服务 + 调同一个 handler
   d1-node.mjs                  node:sqlite → D1 prepare/bind 适配
-schema.sql                     users / sessions / answers / user_settings / answer_guidelines / clubs
+schema.sql                     users / sessions / answers / user_settings / answer_guidelines / clubs / club_members
 wrangler.toml                  Pages 项目配置与 D1 绑定
 package.json                   npm scripts（无 dependencies）
 README.md                      本文件
@@ -217,10 +218,16 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | `POST /api/answers` | 是 | `{question, answer, guidelines?}`（问题 3–500 字符、回答 1–8000 字符；`guidelines` 是可选对象 `{title, sections:[{title, items:[string]}]}`）。如果已有相同问题（忽略标点、空格和大小写），不会插入也不会更新，返回 200 `{answer, duplicate:true, updated:false}`；新插入返回 201 `{answer, duplicate:false, updated:false}`，`answer` 含 `author`/`mine`/`guidelines` |
 | `POST /api/answers/:id/guidelines` | 是 | 为缺少 guidelines 的已有回答补存 guidelines：`{guidelines:{title, sections:[{title, items:[string]}]}}`。任意已登录用户可填，但只在该回答尚无 guidelines 时写入（已有则原样返回、不覆盖）；返回 200 `{answer, updated}`，`updated` 表示本次是否写入；未登录 401、回答不存在 404 `answer_not_found`、空/非法 guidelines 400 `invalid_guidelines` |
 | `DELETE /api/answers/:id` | 是 | 删除自己保存的问题：成功返回 200 `{ok:true, id}`；未登录 401、不是自己的问题 403 `forbidden`、不存在 404 `answer_not_found` |
-| `GET /api/clubs` | 否（公开） | 所有读者创建的 club（内置示例 club 在 `public/js/data.js`，不在此接口）：`{clubs:[{id,name,mode,city,level,schedule,place,blurb,author,mine,createdAt}]}`；`mode` 为 `in_person` 或 `online`，`mine` 表示当前登录用户是否创建者 |
-| `POST /api/clubs` | 是 | `{name, mode, city?, level?, schedule?, place?, blurb?}`：`name` 3–80 字符；`mode` 必须是 `in_person` 或 `online`；`in_person` 时 `city` 必填（2–80 字符，精确到城市），`online` 忽略 `city`；`level` 为 `All levels` / `Beginner friendly` / `Intermediate` / `Advanced`（默认 `All levels`）；`schedule` ≤120、`place` ≤160、`blurb` ≤600。创建后立即公开返回 201 `{club}`，无审核；未登录 401 `invalid_session` |
+| `GET /api/clubs` | 否（公开） | 所有 club（包含官方示例 club 与用户创建的 club）：`{clubs:[{id,name,mode,city,level,schedule,place,blurb,author,mine,memberCount,pendingCount,myRole,myStatus,canManage,createdAt}]}`。`mine` 表示当前用户是 owner；`myStatus` 为 `active` / `pending` / `null`，`myRole` 为 `active` 时的 `owner` / `moderator` / `member`；`pendingCount` 仅对 owner/moderator 返回，其他人恒为 0；官方示例 club 的 `author` 为 `Dr. Martin` |
+| `POST /api/clubs` | 是 | `{name, mode, city?, level?, schedule?, place?, blurb?}`：`name` 3–80 字符；`mode` 必须是 `in_person` 或 `online`；`in_person` 时 `city` 必填（2–80 字符，精确到城市），`online` 忽略 `city`；`level` 为 `All levels` / `Beginner friendly` / `Intermediate` / `Advanced`（默认 `All levels`）；`schedule` ≤120、`place` ≤160、`blurb` ≤600。创建者自动成为 `owner` 成员；返回 201 `{club}`，未登录 401 `invalid_session` |
 | `PUT /api/clubs/:id` | 是 | 修改自己创建的 club，字段与校验同 `POST /api/clubs`；成功返回 200 `{club}`。未登录 401 `invalid_session`、club 不存在 404 `club_not_found`、不是创建者 403 `forbidden`（message: `You can only edit your own clubs.`） |
-| `DELETE /api/clubs/:id` | 是 | 删除自己创建的 club；成功返回 200 `{ok:true, id}`。未登录 401 `invalid_session`、club 不存在 404 `club_not_found`、不是创建者 403 `forbidden`（message: `You can only delete your own clubs.`） |
+| `DELETE /api/clubs/:id` | 是 | 删除自己创建的 club（同时删除所有成员/申请记录）；成功返回 200 `{ok:true, id}`。未登录 401 `invalid_session`、club 不存在 404 `club_not_found`、不是创建者 403 `forbidden` |
+| `GET /api/clubs/:id/members` | 否（公开） | 查看 club 成员。返回 `{club, myRole, myStatus, canManage, isOwner, members:[{userId,username,role,isSelf,joinedAt}], pending:[{userId,username,isSelf,requestedAt}]}`。`members` 只含 active 成员（按 owner → moderator → member 排序）；`pending` 仅对 owner/moderator 返回，其他人恒为空数组；club 不存在 404 `club_not_found` |
+| `POST /api/clubs/:id/join` | 是 | 申请加入 club：普通 club 创建 `pending` 申请（`requestPending:true`），官方示例 club 立即成为 `member`（`requestPending:false, autoApproved:true`）。已申请/已是成员时幂等返回 200；新申请返回 201。返回体含 `club` 与成员列表字段；未登录 401 `invalid_session`、不存在 404 `club_not_found`、owner 自己 400 `already_owner` |
+| `DELETE /api/clubs/:id/membership` | 是 | 退出已加入的 club（active）或撤回待审核申请（pending）：返回 200 `{ok, left, cancelled, club, ...}`；未登录 401、不存在 404 `club_not_found`、owner 400 `owner_cannot_leave`、非成员/无申请 404 `membership_not_found` |
+| `POST /api/clubs/:id/members/:userId/approve` | 是 | owner 或 moderator 通过某人的待审核申请（设为 active `member`）；返回 200 成员列表数据。未登录 401、非 owner/moderator 403 `forbidden`、目标不存在或不是待审核 404 `request_not_found`、目标是 owner 403 `owner_role_fixed` |
+| `PUT /api/clubs/:id/members/:userId` | 是 | owner 或 moderator 修改非 owner 成员角色：`{role}` 可为 `member` 或 `moderator`；返回 200 成员列表数据。未登录 401、非 owner/moderator 403 `forbidden`、目标 owner 403 `owner_role_fixed`、目标不存在/非 active 404 `member_not_found`、非法角色 400 `invalid_role` |
+| `DELETE /api/clubs/:id/members/:userId` | 是 | owner 或 moderator 移除成员或拒绝待审核申请；返回 200 `{ok, removed, rejected, ...}`。未登录 401、非 owner/moderator 403 `forbidden`、目标是 owner 403 `owner_cannot_be_removed`、目标不存在 404 `member_not_found` |
 | `GET /api/geo/reverse` | 否（公开） | `?lat=纬度&lon=经度&lang=语言`，返回 `{city, cityEn}`。服务端调用 BigDataCloud 反向地理编码（失败时回退 Photon；非英文语言会同时查英文城市名作别名）；坐标非法返回 400 `invalid_coordinates`；查询失败返回空 `city`，前端回退为优先线上 club |
 | `GET /api/settings` | 是 | `{settings: {baseUrl, model, apiKey} 或 null, encrypted: boolean}`；`apiKey` 为解密后的值（仅返回给本人） |
 | `POST /api/settings` | 是 | `{baseUrl, model, apiKey}`：baseUrl 为 http(s) 且 ≤300 字符、model ≤120、apiKey ≤400；按 `user_id` upsert 后返回 `{settings, encrypted}` |
@@ -239,7 +246,8 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | `answers` | `id` (PK), `user_id`, `question`, `answer`, `created_at` | 用户问答；唯一索引 `(user_id, lower(question))` 保证同问题更新；索引 `(user_id, created_at DESC)` |
 | `user_settings` | `user_id` (PK), `base_url`, `model`, `api_key`, `updated_at` | 每用户一行 AI 设置；`api_key` 为密文（见下） |
 | `answer_guidelines` | `answer_id` (PK, FK→`answers.id`), `content`, `created_at` | 每条回答的 `click here` 内容；`content` 是 JSON `{title, sections:[{title, items}]}`，删除回答时级联删除 |
-| `clubs` | `id` (PK), `user_id`, `name`, `mode`, `city`, `level`, `schedule`, `place`, `blurb`, `created_at` | 用户创建的 club；`mode` 为 `in_person`（`city` 必填）或 `online`（`city` 为空）；外键 `user_id` 指向 `users.id`；索引 `clubs_created` |
+| `clubs` | `id` (PK), `user_id`, `name`, `mode`, `city`, `level`, `schedule`, `place`, `blurb`, `created_at` | club；`mode` 为 `in_person`（`city` 必填）或 `online`（`city` 为空）；外键 `user_id` 指向 `users.id`；索引 `clubs_created`。4 个内置示例 club 会以官方账号（`Dr. Martin`，不可登录的系统账户）为 owner 写入此表 |
+| `club_members` | `club_id`, `user_id`（联合主键）, `role`, `status`, `created_at`, `updated_at` | 成员与加入申请；`role` 为 `owner` / `moderator` / `member`，`status` 为 `active` / `pending`；外键级联删除；索引 `club_members_user`、`club_members_club` |
 
 `schema.sql` 改动后要重新应用：本地 `npm run db:init:local`，线上 `npm run db:init`。
 问题重复判断在应用层完成：`normalizeQuestionKey()` 优先用 Unicode 归一化，去掉标点、空白并忽略大小写后比较（不需要改表结构）。
@@ -281,7 +289,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 
 **每条回答的 guidelines**：`SYSTEM_PROMPT` 第 12 步要求模型在 `Dr. Martin` 署名后输出 `<<<GUIDELINES>>> ... <<<END GUIDELINES>>>` 的 JSON 块；`ai.js` 的 `parseAnswerWithGuidelines()` 把答案和 guidelines 拆开，如果首轮没有有效块，`ask()` 会调用 `generateGuidelines()` 把当前问题和回答作为上下文发第二个 turn（使用 `GUIDELINES_SYSTEM_PROMPT`）补生成。`ADM.normalizeGuidelines()`（`js/data.js`）统一裁剪校验 `{title, sections:[{title, items}]}`；`POST /api/answers` 把 guidelines 存进 `answer_guidelines`，公开列表/详情按回答返回。`app.js` 的 `openGuidelinesModal()` 渲染当前回答的 guidelines；旧回答缺失时会按需调用 `generateGuidelines()`，生成后由 `persistGeneratedGuidelines()` 存回：登录用户调用 `POST /api/answers/:id/guidelines` 写入 D1，本机历史更新 `localStorage` 的 `adm.qa.history` 条目，未登录查看共享回答时缓存在 `adm.qa.guidelines`（并更新内存 feed）；未配置 AI 时回退到内置 `ADM.guidelines`，内置归档问题自带 Running guidelines。
 
-**Clubs 与定位排序**：`public/js/data.js` 的 `ADM.clubs` 是内置示例 club（含 `mode` 和 `city`），用户创建的 club 由 `GET /api/clubs` 加载到 `remoteClubs`，`renderClubs()` 通过 `orderedClubs()` 合并排序。进入 CLUBS 页（`activateTab('clubs')`）时 `requestClubLocation()` 调用 `navigator.geolocation.getCurrentPosition`，再调用 `ADM.auth.reverseGeocode()` → `GET /api/geo/reverse` 取得城市（同时保留本地语言与英文别名）；`normalizeCityName()` 忽略大小写、重音、标点以及 `City`/`市` 后缀进行比较。排序时 `club.mine` 永远最先（自己的 club 排最前）；其余 club 在定位成功时为：同城线下 → 完全线上 → 其他城市，定位失败/被拒绝时为：完全线上 → 线下。`openCreateClub()` / `openEditClub()` 共用 `#club-modal`（`resetClubForm()` 重置标题与字段，`openEditClub()` 回填数据并设置 `editingClubId`），`syncClubModeFields()` 在城市与完全线上之间切换；提交时根据 `editingClubId` 调用 `POST /api/clubs` 或 `PUT /api/clubs/:id`，成功后更新 `remoteClubs` 并重绘。自己的 club 卡片显示 `Your club` 标记以及 `Edit club` / `Delete club`；删除通过 `#club-delete-modal` 确认后调用 `DELETE /api/clubs/:id` 并从 `remoteClubs` 移除。账号切换时 `applyAccount()` 会重新加载 clubs 以更新 `mine` 标记；未登录时 `promptLogin()` 提示登录。服务端 `ensureClubsTable()` 会在首次使用时自动建表，方便先上线后迁移。
+**Clubs、成员与排序**：`public/js/data.js` 的 `ADM.clubs` 仅作为 API 未返回时的示例后备；`GET /api/clubs` 会把官方示例 club 与用户创建的 club 一起加载到 `remoteClubs`（`allClubs()` 按 id 去重合并）。`renderClubs()` 使用 `orderedClubs()`：先按 `membershipRank`（自己/owner → `myStatus === 'active'` 的已加入 → 其他，pending 归入其他），再按定位 `locationRank`（有定位：同城线下 → 线上 → 其他城市；无定位：线上 → 线下）。进入 CLUBS 页时 `requestClubLocation()` 调用 `navigator.geolocation.getCurrentPosition`，再通过 `ADM.auth.reverseGeocode()` → `GET /api/geo/reverse` 取城市（保留本地语言与英文别名）；`normalizeCityName()` 忽略大小写、重音、标点和 `City`/`市` 后缀。卡片按 `mine/myRole/myStatus/canManage` 渲染 `Joined`/`Moderator`/`Request pending` 标记以及 `Join this club`、`Leave club`、`Cancel request`、`Club settings`、`Members (N)`、`Delete club` 按钮。`openClubSettings(club, preferredTab)`：owner 看到可编辑的 **Club details** 与可管理的 **Members**；moderator 看到只读 details 和可管理的 Members；其余人只看到只读的成员列表（`Club members`）。`renderMembersPanel()` / `runMemberAction()` 处理 Approve/Reject、角色 select 与 Remove，并通过 `applyClubPayload(payload.club)` 同步 `remoteClubs`；`openCreateClub()` 复用同一个 `#club-modal` 创建 club。服务端 `ensureClubsSchema()` 首次使用时自动创建 `clubs` 与 `club_members`、写入官方示例 club，并为已有 club 补 owner 行，方便先上线后迁移。
 
 **重复问题与删除**：`app.js` 的 `normalizeQuestionKey()` 先检查内置归档、本机历史和已加载的 `feed.items`，未命中再调用 `ADM.auth.findQuestion()`（公开的 `GET /api/questions/lookup`）；命中就显示旧回答并跳过 AI 调用与保存。`POST /api/answers` 在服务端也会用同样的归一化规则拦截跨用户或并发的重复。删除通过详情页的 `Delete question` → `#delete-modal` 确认后调用 `DELETE /api/answers/:id`；未登录的本机历史条目直接改 `localStorage`。
 
@@ -296,7 +304,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 - 新接口：在 `src/api/handler.js` 的 `switch (route)` 中添加路由和 handler，校验输入并返回 `json` / `fail`，同时更新本 README 的 API 表。
 - 新页面功能：优先改 `public/js/data.js`（纯数据）和 `app.js`（视图）；样式集中在 `styles.css`。
 - 不提交密钥：`.dev.vars`、`.env*`、`server/data/`、`*.db`、`*.log`、`.wrangler/` 均在 `.gitignore` 中；代码里不要硬编码 key。
-- **目前没有自动化测试套件**。提交前至少手工验证：注册/登录/登出、设置保存（登录后加密 / 未登录本机）、提问（有 key / 无 key / 取消 / 超时）、公开列表翻页、Create a club（城市必填 / 完全线上 / 未登录提示）、编辑/删除自己的 club（非本人不可操作）、User settings（改用户名 / 改邮箱需当前密码 / 改密码后其他会话失效 / 改 API key）、定位排序（同城优先 / 拒绝定位时线上优先）、Markdown 表格/代码/`$...$`/`\ce{}`、恶意 HTML 被清洗、移动端无横向溢出。
+- **目前没有自动化测试套件**。提交前至少手工验证：注册/登录/登出、设置保存（登录后加密 / 未登录本机）、提问（有 key / 无 key / 取消 / 超时）、公开列表翻页、Create a club（城市必填 / 完全线上 / 未登录提示）、Club settings（owner 改基本信息 / 删除 club；moderator 只读 details 管理成员；member/访客只读成员列表）、加入审核（Join → Request pending → Approve/Reject、刷新保持、Cancel request、Leave club）、角色切换（moderator/member）与权限拦截、定位排序（同城优先 / 拒绝定位时线上优先）、Markdown 表格/代码/`$...$`/`\ce{}`、恶意 HTML 被清洗、移动端无横向溢出。
 
 #### 部署到 Cloudflare Pages
 
@@ -315,7 +323,7 @@ npx wrangler d1 create ask-dr-martin-db
 npm run db:init          # 远端 D1：wrangler d1 execute ask-dr-martin-db --remote --file=./schema.sql
 ```
 
-> `answer_guidelines` 和 `clubs` 表带有兼容兜底：API 首次用到时会自动 `CREATE TABLE IF NOT EXISTS`，所以即使先上线代码、忘了立刻跑迁移，对应接口也不会因为缺表报 `schema_missing`；`schema.sql` 仍是新数据库的权威定义，建议照常执行 `npm run db:init`。
+> `answer_guidelines`、`clubs` 和 `club_members` 表带有兼容兜底：API 首次用到时会自动 `CREATE TABLE IF NOT EXISTS`，clubs 初始化还会写入官方示例 club 并为已有 club 补 owner 成员行，所以即使先上线代码、忘了立刻跑迁移，对应接口也不会因为缺表报 `schema_missing`；`schema.sql` 仍是新数据库的权威定义，建议照常执行 `npm run db:init`。
 
 2. 设置加密密钥：
 
@@ -375,7 +383,7 @@ npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
 - `GET /api/questions` 是公开的，Q&A 会向所有人显示提问者用户名、问题和回答。
 - 登录限流是每个 Worker isolate 内存里的计数，不是全局精确限流。
 - 会话令牌和未登录时的 AI key 存在浏览器 `localStorage`；登录后 AI key 由服务器保管并以加密形式存 D1（未配置 `SETTINGS_KEY` 时为明文），浏览器需要拿到解密后的 key 直连服务商。
-- Club 仍没有审核流程：任何登录用户都可以立即创建并公开显示；创建者可以编辑或删除自己的 club，但其他用户不能；`Join this club` 仍是演示交互，不会写入服务器。
+- Club 本身仍没有创建审核：任何登录用户都可以立即创建并公开显示；加入用户创建的 club 需要 owner/moderator 审核，内置官方示例 club 因没有真人管理员而自动通过；只有创建者可以编辑/删除 club（暂不支持所有权转让），moderator 只能管理成员；没有加入申请/审批的邮件或推送通知；成员名单与角色对所有访客公开。
 - 定位功能需要浏览器授权，且只在 HTTPS 或 localhost 下可用；反向地理编码依赖第三方 BigDataCloud（失败时回退 Photon；会把坐标发送给它们），外网不可用时按“无法获取位置”处理，优先显示线上 club。
 - 城市匹配基于城市名称（含本地语言与英文别名）而非行政区划 ID，不同译名可能无法匹配。
 - 没有自动化测试，只有手工验证流程。
@@ -394,13 +402,13 @@ This document has two parts: a **user guide** (how to use the site) and a **cont
 | --- | --- |
 | Header | Five tabs **HOME / CLUBS / NEWS / SERVICES / Q&A**, with mouse, keyboard `←` `→` `Home` `End` and hash deep links such as `#qa`; the account form and ⚙ User settings sit on the right |
 | HOME | Introduction, live Answers on file / Clubs / Services counts, a Latest answer card, four destination cards and the two most recent news items |
-| CLUBS | Sample clubs plus reader-created clubs; location-based city priority, and signed-in readers can create a club without review |
+| CLUBS | Sample/official clubs plus reader-created clubs; own → joined → others ordering, creation, join approval, leaving and member/role management (owner/moderator/member) |
 | NEWS | Sample clinic hours and community news |
 | SERVICES | Consultations, health checks, nutrition/recovery plans and running injury screening |
 | Q&A | Shows the public question list first; opening a question switches to the answer view, and `← All questions` goes back |
 | Hero | Textbook banner image with a live question box; submitting switches to Q&A and shows the answer |
 
-Sample clubs, news, services, guidelines and the archived Q&A are collected in `public/js/data.js`; reader-created clubs live in D1.
+Sample clubs are seeded into D1 (hosted by an official Dr. Martin account) alongside reader-created clubs; news, services, guidelines and the archived Q&A remain sample content in `public/js/data.js`.
 
 #### Quick start
 
@@ -435,12 +443,13 @@ You can browse every tab and read the archived answer without an account. Asking
 
 #### Clubs and location
 
-- The CLUBS page lists the sample clubs plus every club created by readers. Any signed-in user can press `Create a club` to add their own; it appears straight away with **no review or approval step**.
-- Your own clubs carry a `Your club` badge and show `Edit club` and `Delete club`: editing changes the name, city/online mode, level, schedule, place and description and applies immediately; deleting removes the club from everyone's Clubs list after confirmation. Other readers never see those two buttons.
-- Creating a club requires choosing **In a city** and entering a city (city-level only, e.g. `London`), or **Fully online** (no city needed). Level, schedule, place/join details and description are optional.
-- Clubs you created **always come first**. The remaining clubs follow location priority: opening CLUBS asks the browser for its location (Geolocation API) and resolves the city through `/api/geo/reverse`; when a location is available, **in-person clubs in your city come first**, and when location is unavailable or denied, **fully online clubs come first**. Use `Use my location` / `Try again` to retry.
+- The CLUBS page lists the sample/official clubs plus every club created by readers. Any signed-in user can press `Create a club` to add their own; club creation appears straight away with **no review or approval step**.
+- **Joining requires approval**: pressing `Join this club` creates a pending request, shown as `Request pending` with a `Cancel request` option. The club's owner or a moderator can `Approve` or `Reject` it from the **Members** tab of the settings panel; approval makes the requester a `member`. The built-in official sample clubs have no human moderator, so joining them takes effect immediately.
+- **Roles**: `owner` (the creator, one per club; can edit details, delete the club and manage members; cannot leave, be demoted or be removed), `moderator` (can approve/reject requests, switch members between `member` and `moderator`, and remove members; cannot change the owner or edit club details), `member` (can view the member list and `Leave club`). Signed-out visitors can view the member list too; membership and roles are public.
+- **Club settings panel**: your own clubs show `Your club` plus `Club settings`, `Members (N)` and `Delete club`. The panel has **Club details** (only the owner can edit name, city/online mode, level, schedule, place and description; moderators see it read-only) and **Members** (owner/moderator manage; everyone else views read-only). Joined clubs show `Joined` and `Leave club` (moderators also get a `Moderator` badge and `Club settings`).
+- **Ordering**: your own clubs → clubs you have joined (active) → all other clubs; within each group location priority applies. Opening CLUBS asks the browser for location (Geolocation API) and resolves the city through `/api/geo/reverse`: with a location, **in-person clubs in your city come first**; without one (unavailable or denied), **fully online clubs come first**. Use `Use my location` / `Try again` to retry.
+- Creating a club requires **In a city** with a city (city-level only, e.g. `London`) or **Fully online** (no city). Level, schedule, place/join details and description are optional.
 - City matching ignores case, accents, punctuation and common suffixes (`City`, `市`) and checks both the localised and English city names.
-- `Join this club` remains a demo: it asks you to log in but is not stored server-side.
 
 #### Accounts
 
@@ -510,7 +519,7 @@ public/                        Cloudflare Pages build output directory
   styles.css                   all styles (responsive, Markdown/KaTeX styling, ...)
   assets/hero-banner.jpg       hero image (cropped from the textbook page, with permission)
   js/config.js                 optional: window.ADM_API_BASE for a separate API origin
-  js/data.js                   static data: archived Q&A, clubs, news, services, guidelines
+  js/data.js                   static data: archived Q&A, sample-club fallback, news, services, guidelines
   js/ai.js                     AI settings read/migrate, system prompt, OpenAI-compatible request, errors
   js/auth.js                   account/questions/settings API client, session persistence
   js/markdown.js               Markdown + KaTeX (mhchem) rendering and DOMPurify sanitising
@@ -528,7 +537,7 @@ src/api/                       ES modules shared by Workers and Node
 server/                        local development only (not deployed)
   dev.mjs                      static file server + the same handler
   d1-node.mjs                  node:sqlite → D1 prepare/bind adapter
-schema.sql                     users / sessions / answers / user_settings / answer_guidelines / clubs
+schema.sql                     users / sessions / answers / user_settings / answer_guidelines / clubs / club_members
 wrangler.toml                  Pages project config and D1 binding
 package.json                   npm scripts (no dependencies)
 README.md                      this file
@@ -591,10 +600,16 @@ Authenticated endpoints take `Authorization: Bearer <token>`. Request bodies are
 | `POST /api/answers` | yes | `{question, answer, guidelines?}` (question 3–500 chars, answer 1–8000 chars; `guidelines` is an optional `{title, sections:[{title, items:[string]}]}` object). If an equivalent question exists (punctuation, whitespace and case ignored) nothing is inserted or updated: returns 200 `{answer, duplicate:true, updated:false}`; a new row returns 201 `{answer, duplicate:false, updated:false}` with `author`/`mine`/`guidelines` on `answer` |
 | `POST /api/answers/:id/guidelines` | yes | Backfills guidelines for an existing answer that lacks them: `{guidelines:{title, sections:[{title, items:[string]}]}}`. Any signed-in user may fill a missing set, but existing guidelines are returned untouched and never overwritten; returns 200 `{answer, updated}` where `updated` says whether this call inserted them; 401 when signed out, 404 `answer_not_found` for unknown answers, 400 `invalid_guidelines` for empty/invalid input |
 | `DELETE /api/answers/:id` | yes | Deletes one of the caller's own questions: 200 `{ok:true, id}`; 401 when signed out, 403 `forbidden` for someone else's question, 404 `answer_not_found` when missing |
-| `GET /api/clubs` | no (public) | Reader-created clubs (sample clubs live in `public/js/data.js` and are not returned here): `{clubs:[{id,name,mode,city,level,schedule,place,blurb,author,mine,createdAt}]}`; `mode` is `in_person` or `online`, `mine` marks the caller's own clubs |
-| `POST /api/clubs` | yes | `{name, mode, city?, level?, schedule?, place?, blurb?}`: `name` 3–80 chars; `mode` must be `in_person` or `online`; `in_person` requires `city` (2–80 chars, city-level), `online` ignores `city`; `level` must be `All levels` / `Beginner friendly` / `Intermediate` / `Advanced` (default `All levels`); `schedule` ≤120, `place` ≤160, `blurb` ≤600. Publishes immediately with no review and returns 201 `{club}`; 401 `invalid_session` when signed out |
+| `GET /api/clubs` | no (public) | All clubs (official sample clubs plus reader-created ones): `{clubs:[{id,name,mode,city,level,schedule,place,blurb,author,mine,memberCount,pendingCount,myRole,myStatus,canManage,createdAt}]}`. `mine` means the caller is the owner; `myStatus` is `active` / `pending` / `null`, `myRole` is `owner` / `moderator` / `member` when active; `pendingCount` is returned only for owners/moderators (0 otherwise); official sample clubs report `Dr. Martin` as `author` |
+| `POST /api/clubs` | yes | `{name, mode, city?, level?, schedule?, place?, blurb?}`: `name` 3–80 chars; `mode` must be `in_person` or `online`; `in_person` requires `city` (2–80 chars, city-level), `online` ignores `city`; `level` must be `All levels` / `Beginner friendly` / `Intermediate` / `Advanced` (default `All levels`); `schedule` ≤120, `place` ≤160, `blurb` ≤600. The creator becomes an `owner` member; returns 201 `{club}`; 401 `invalid_session` when signed out |
 | `PUT /api/clubs/:id` | yes | Updates one of the caller's own clubs; same payload and validation as `POST /api/clubs`. Returns 200 `{club}`. 401 `invalid_session` when signed out, 404 `club_not_found` when missing, 403 `forbidden` (`You can only edit your own clubs.`) when not the owner |
-| `DELETE /api/clubs/:id` | yes | Deletes one of the caller's own clubs: 200 `{ok:true, id}`. 401 when signed out, 404 `club_not_found` when missing, 403 `forbidden` (`You can only delete your own clubs.`) when not the owner |
+| `DELETE /api/clubs/:id` | yes | Deletes one of the caller's own clubs (and all of its membership/request rows): 200 `{ok:true, id}`. 401 when signed out, 404 `club_not_found` when missing, 403 `forbidden` when not the owner |
+| `GET /api/clubs/:id/members` | no (public) | View club members. Returns `{club, myRole, myStatus, canManage, isOwner, members:[{userId,username,role,isSelf,joinedAt}], pending:[{userId,username,isSelf,requestedAt}]}`. `members` holds active members only (ordered owner → moderator → member); `pending` is populated only for owners/moderators and is always `[]` otherwise; 404 `club_not_found` when missing |
+| `POST /api/clubs/:id/join` | yes | Requests to join: creates a `pending` request (`requestPending:true`) for ordinary clubs, or joins immediately as a `member` for official sample clubs (`requestPending:false, autoApproved:true`). Idempotent 200 if already pending/active; 201 for a new request. Responses include `club` and the member-list fields; 401 `invalid_session`, 404 `club_not_found`, 400 `already_owner` for the owner |
+| `DELETE /api/clubs/:id/membership` | yes | Leaves an active club or cancels a pending request: 200 `{ok, left, cancelled, club, ...}`; 401 when signed out, 404 `club_not_found`, 400 `owner_cannot_leave` for the owner, 404 `membership_not_found` when not a member/has no request |
+| `POST /api/clubs/:id/members/:userId/approve` | yes | Owner or moderator approves a pending request (sets it active as `member`); returns 200 member-list payload. 401 when signed out, 403 `forbidden` for non-managers, 404 `request_not_found` when missing/not pending, 403 `owner_role_fixed` for the owner |
+| `PUT /api/clubs/:id/members/:userId` | yes | Owner or moderator changes a non-owner member's role: `{role}` is `member` or `moderator`; returns 200 member-list payload. 401 when signed out, 403 `forbidden` for non-managers, 403 `owner_role_fixed` for the owner, 404 `member_not_found` when missing/inactive, 400 `invalid_role` for other values |
+| `DELETE /api/clubs/:id/members/:userId` | yes | Owner or moderator removes a member or rejects a pending request; returns 200 `{ok, removed, rejected, ...}`. 401 when signed out, 403 `forbidden` for non-managers, 403 `owner_cannot_be_removed` for the owner, 404 `member_not_found` when missing |
 | `GET /api/geo/reverse` | no (public) | `?lat=...&lon=...&lang=...` returns `{city, cityEn}`. The server calls BigDataCloud reverse geocoding (falling back to Photon on failure; non-English languages also look up the English city name as an alias); invalid coordinates return 400 `invalid_coordinates`; lookup failures return an empty `city`, so the client falls back to online-first ordering |
 | `GET /api/settings` | yes | `{settings: {baseUrl, model, apiKey} or null, encrypted: boolean}`; `apiKey` is decrypted and returned only to the owner |
 | `POST /api/settings` | yes | `{baseUrl, model, apiKey}`: http(s) base URL ≤300 chars, model ≤120, api key ≤400; upserts by `user_id` and returns `{settings, encrypted}` |
@@ -613,7 +628,8 @@ Everything in `schema.sql` uses `CREATE TABLE IF NOT EXISTS`, so re-applying it 
 | `answers` | `id` (PK), `user_id`, `question`, `answer`, `created_at` | User Q&A; unique index `(user_id, lower(question))` makes repeats update; index `(user_id, created_at DESC)` |
 | `user_settings` | `user_id` (PK), `base_url`, `model`, `api_key`, `updated_at` | One row of AI settings per user; `api_key` is ciphertext (see below) |
 | `answer_guidelines` | `answer_id` (PK, FK→`answers.id`), `content`, `created_at` | Per-answer “click here” content; `content` is JSON `{title, sections:[{title, items}]}` and is deleted with the answer |
-| `clubs` | `id` (PK), `user_id`, `name`, `mode`, `city`, `level`, `schedule`, `place`, `blurb`, `created_at` | Reader-created clubs; `mode` is `in_person` (requires `city`) or `online` (empty `city`); `user_id` references `users.id`; index `clubs_created` |
+| `clubs` | `id` (PK), `user_id`, `name`, `mode`, `city`, `level`, `schedule`, `place`, `blurb`, `created_at` | Clubs; `mode` is `in_person` (requires `city`) or `online` (empty `city`); `user_id` references `users.id`; index `clubs_created`. The four built-in sample clubs are seeded into this table with an official, non-loginable `Dr. Martin` system account as owner |
+| `club_members` | `club_id`, `user_id` (composite PK), `role`, `status`, `created_at`, `updated_at` | Memberships and join requests; `role` is `owner` / `moderator` / `member`, `status` is `active` / `pending`; cascading foreign keys; indexes `club_members_user`, `club_members_club` |
 
 After changing `schema.sql`, re-apply it: locally `npm run db:init:local`, remotely `npm run db:init`.
 Duplicate detection happens in application code: `normalizeQuestionKey()` applies Unicode normalisation, strips punctuation and whitespace and lowercases before comparing (no schema change needed).
@@ -655,7 +671,7 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 
 **Per-answer guidelines**: step 12 of `SYSTEM_PROMPT` asks the model to append a JSON block after the `Dr. Martin` signature between `<<<GUIDELINES>>>` and `<<<END GUIDELINES>>>`; `parseAnswerWithGuidelines()` in `ai.js` splits answer and guidelines (and `generateGuidelines()` sends a follow-up turn with the current question + answer using `GUIDELINES_SYSTEM_PROMPT` when the first reply had no valid block). `ADM.normalizeGuidelines()` (`js/data.js`) trims and validates `{title, sections:[{title, items}]}`; `POST /api/answers` stores guidelines in `answer_guidelines` and the public feed/answers return them per row. `openGuidelinesModal()` in `app.js` renders the current answer's guidelines; legacy answers lacking them generate on demand, then `persistGeneratedGuidelines()` saves the result back: signed-in users call `POST /api/answers/:id/guidelines` (D1), local history updates its `adm.qa.history` entry in `localStorage`, and signed-out views of shared answers cache under `adm.qa.guidelines` (plus the in-memory feed); without AI they fall back to the built-in `ADM.guidelines`; the built-in archive carries the Running guidelines.
 
-**Clubs and location ordering**: `ADM.clubs` in `public/js/data.js` holds the sample clubs (with `mode` and `city`); reader-created clubs are fetched from `GET /api/clubs` into `remoteClubs`, and `renderClubs()` merges and sorts them via `orderedClubs()`. Opening CLUBS (`activateTab('clubs')`) calls `requestClubLocation()`, which uses `navigator.geolocation.getCurrentPosition` and then `ADM.auth.reverseGeocode()` → `GET /api/geo/reverse` to resolve the city (keeping both the localised and English names); `normalizeCityName()` ignores case, accents, punctuation and `City`/`市` suffixes. `club.mine` always ranks first (your own clubs on top); among the rest, with a location the order is same-city in-person → fully online → other cities, and without one it is fully online → in-person. `openCreateClub()` and `openEditClub()` share `#club-modal` (`resetClubForm()` resets the title and fields; `openEditClub()` fills the club and sets `editingClubId`), `syncClubModeFields()` toggles city vs online fields, and submit calls `POST /api/clubs` or `PUT /api/clubs/:id` depending on `editingClubId`; success updates `remoteClubs` and re-renders. Own club cards show a `Your club` badge plus `Edit club` / `Delete club`; deletion goes through `#club-delete-modal` → `DELETE /api/clubs/:id` and removes the card from `remoteClubs`. `applyAccount()` reloads clubs on identity changes so `mine` flags stay accurate; signed-out clicks call `promptLogin()`. On the server, `ensureClubsTable()` creates the table lazily on first use so code can ship before a manual migration.
+**Clubs, membership and ordering**: `ADM.clubs` in `public/js/data.js` is now only a fallback for when the API has not answered; `GET /api/clubs` loads official sample clubs and reader-created clubs into `remoteClubs`, and `allClubs()` merges them by id without duplicates. `renderClubs()` sorts via `orderedClubs()`: first `membershipRank` (own/owner → joined with `myStatus === 'active'` → others, with pending requests kept in others), then `locationRank` (with a location: same-city in-person → online → other cities; without one: online → in-person). Opening CLUBS calls `requestClubLocation()` (`navigator.geolocation.getCurrentPosition`) and then `ADM.auth.reverseGeocode()` → `GET /api/geo/reverse` (keeping the localised and English names); `normalizeCityName()` ignores case, accents, punctuation and `City`/`市` suffixes. Cards render `Joined`/`Moderator`/`Request pending` badges and the `Join this club`, `Leave club`, `Cancel request`, `Club settings`, `Members (N)` and `Delete club` actions from `mine/myRole/myStatus/canManage`. `openClubSettings(club, preferredTab)` shows the owner an editable **Club details** form plus the manageable **Members** tab, moderators read-only details plus the manageable Members tab, and everyone else a read-only **Club members** view. `renderMembersPanel()` / `runMemberAction()` handle Approve/Reject, the role `<select>` and Remove, and call `applyClubPayload(payload.club)` to keep `remoteClubs` in sync; `openCreateClub()` reuses the same `#club-modal`. On the server, `ensureClubsSchema()` lazily creates `clubs` and `club_members`, seeds official sample clubs and backfills owner rows for pre-existing clubs so code can ship before a manual migration.
 
 **Duplicates and deletion**: `normalizeQuestionKey()` in `app.js` checks the built-in archive, local history and the loaded `feed.items` first, then `ADM.auth.findQuestion()` (the public `GET /api/questions/lookup`); a hit shows the old answer and skips both the AI call and saving. `POST /api/answers` enforces the same normalisation server-side against cross-user or concurrent duplicates. Deleting goes through `Delete question` → `#delete-modal` → `DELETE /api/answers/:id`; signed-out local history entries are removed from `localStorage` directly.
 
@@ -670,7 +686,7 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 - New endpoint: add the route and handler to `src/api/handler.js`'s `switch (route)`, validate input, return `json` / `fail`, and update the API table here.
 - New UI feature: prefer `public/js/data.js` for data and `app.js` for views; styles live in `styles.css`.
 - Never commit secrets: `.dev.vars`, `.env*`, `server/data/`, `*.db`, `*.log`, `.wrangler/` are gitignored; do not hard-code keys.
-- **There is no automated test suite.** Before submitting, manually verify: register/login/logout, settings save (encrypted when signed in / local when signed out), asking (with key / without key / cancel / timeout), public feed pagination, Create a club (required city / fully online / logged-out prompt), editing/deleting your own clubs (not allowed for others), User settings (username change / email change requiring current password / password change signing out other sessions / AI key), location ordering (city first / online first when location is denied), Markdown tables/code/`$...$`/`\ce{}`, malicious HTML sanitised, and no horizontal overflow on mobile.
+- **There is no automated test suite.** Before submitting, manually verify: register/login/logout, settings save (encrypted when signed in / local when signed out), asking (with key / without key / cancel / timeout), public feed pagination, Create a club (required city / fully online / logged-out prompt), Club settings (owner edits details / deletes club; moderator read-only details and member management; member/guest read-only member list), join approval (Join → Request pending → Approve/Reject, persists on reload, Cancel request, Leave club), role changes (moderator/member) and permission checks, User settings (username change / email change requiring current password / password change signing out other sessions / AI key), location ordering (city first / online first when location is denied), Markdown tables/code/`$...$`/`\ce{}`, malicious HTML sanitised, and no horizontal overflow on mobile.
 
 #### Deploying to Cloudflare Pages
 
@@ -689,7 +705,7 @@ Copy the printed `database_id` into `[[d1_databases]]` in `wrangler.toml` (the b
 npm run db:init          # remote D1: wrangler d1 execute ask-dr-martin-db --remote --file=./schema.sql
 ```
 
-> `answer_guidelines` and `clubs` have a compatibility fallback: the API runs `CREATE TABLE IF NOT EXISTS` on first use, so shipping code before running the migration will not make those endpoints fail with `schema_missing`. `schema.sql` is still the canonical definition for fresh databases, so running `npm run db:init` remains the recommended step.
+> `answer_guidelines`, `clubs` and `club_members` have a compatibility fallback: the API runs `CREATE TABLE IF NOT EXISTS` on first use, and club initialisation seeds the official sample clubs and backfills owner rows for existing clubs, so shipping code before running the migration will not make those endpoints fail with `schema_missing`. `schema.sql` is still the canonical definition for fresh databases, so running `npm run db:init` remains the recommended step.
 
 2. Set the encryption secret:
 
@@ -749,7 +765,7 @@ Other notes:
 - `GET /api/questions` is public: Q&A exposes asker usernames, questions and answers to everyone.
 - Login throttling is an in-memory counter per Worker isolate, not a precise global rate limit.
 - Session tokens and signed-out AI keys live in `localStorage`; signed-in AI keys are held by the server in encrypted form in D1 (plaintext without `SETTINGS_KEY`), and the browser receives the decrypted key to call the provider directly.
-- Clubs still have no review flow: any signed-in user can publish one immediately; only the creator can edit or delete their club; `Join this club` is still a demo and is not persisted server-side.
+- Clubs themselves still have no creation review: any signed-in user can publish one immediately. Joining reader-created clubs requires owner/moderator approval, while the built-in official sample clubs approve instantly because they have no human moderator. Only the creator can edit/delete the club (ownership transfer is not supported); moderators can only manage members. There are no email or push notifications for join requests, and member lists/roles are public to all visitors.
 - Geolocation needs browser permission and only works on HTTPS or localhost; reverse geocoding uses the third-party BigDataCloud service with Photon as a fallback (coordinates are sent to them). If outbound network access fails, the app treats location as unavailable and shows online clubs first.
 - City matching compares names (localised and English aliases), not administrative IDs, so different translations of the same city may not match.
 - No automated tests; verification is a manual checklist.

@@ -213,6 +213,51 @@
     return request('/api/clubs/' + encodeURIComponent(id), { method: 'DELETE' });
   }
 
+  function joinClub(id) {
+    return request('/api/clubs/' + encodeURIComponent(id) + '/join', { method: 'POST' }).then(function (payload) {
+      return payload || {};
+    });
+  }
+
+  function leaveClub(id) {
+    return request('/api/clubs/' + encodeURIComponent(id) + '/membership', { method: 'DELETE' }).then(function (payload) {
+      return payload || {};
+    });
+  }
+
+  function listClubMembers(id) {
+    return request('/api/clubs/' + encodeURIComponent(id) + '/members').then(function (payload) {
+      return payload || {};
+    });
+  }
+
+  function approveClubMember(clubId, userId) {
+    return request(
+      '/api/clubs/' + encodeURIComponent(clubId) + '/members/' + encodeURIComponent(userId) + '/approve',
+      { method: 'POST' }
+    ).then(function (payload) {
+      return payload || {};
+    });
+  }
+
+  function updateClubMemberRole(clubId, userId, role) {
+    return request(
+      '/api/clubs/' + encodeURIComponent(clubId) + '/members/' + encodeURIComponent(userId),
+      { method: 'PUT', body: { role: role } }
+    ).then(function (payload) {
+      return payload || {};
+    });
+  }
+
+  function removeClubMember(clubId, userId) {
+    return request(
+      '/api/clubs/' + encodeURIComponent(clubId) + '/members/' + encodeURIComponent(userId),
+      { method: 'DELETE' }
+    ).then(function (payload) {
+      return payload || {};
+    });
+  }
+
   function fetchJsonWithTimeout(url) {
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
     var timer = controller ? setTimeout(function () { controller.abort(); }, 5000) : null;
@@ -312,6 +357,12 @@
     createClub: createClub,
     updateClub: updateClub,
     deleteClub: deleteClub,
+    joinClub: joinClub,
+    leaveClub: leaveClub,
+    listClubMembers: listClubMembers,
+    approveClubMember: approveClubMember,
+    updateClubMemberRole: updateClubMemberRole,
+    removeClubMember: removeClubMember,
     reverseGeocode: reverseGeocode,
     getSettings: getSettings,
     saveSettings: saveSettings

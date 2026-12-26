@@ -40,17 +40,124 @@ const CLUBS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clubs (
   blurb TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 )`;
-let clubsTableReady = false;
+const CLUB_MEMBERS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS club_members (
+  club_id TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'member',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (club_id, user_id)
+)`;
 
-async function ensureClubsTable(db) {
-  if (clubsTableReady) return;
+// The four sample clubs from the textbook are seeded as official, open clubs
+// hosted by a disabled system account so membership works like any other club.
+const OFFICIAL_EMAIL = 'dr.martin@ask-dr-martin.invalid';
+const OFFICIAL_USERNAME = 'Dr. Martin';
+const OFFICIAL_CLUBS = [
+  {
+    id: 'riverside',
+    name: 'Riverside Running Club',
+    mode: 'in_person',
+    city: 'London',
+    level: 'All levels',
+    schedule: 'Tue & Thu · 18:30',
+    place: 'Riverside Park, north gate',
+    blurb: 'Two social loops of 5 km or 10 km, with a coach at the back so nobody runs alone.',
+    createdAt: '2026-01-04T00:00:00.000Z'
+  },
+  {
+    id: 'early-bird',
+    name: 'Early Bird Walkers',
+    mode: 'in_person',
+    city: 'London',
+    level: 'Beginner friendly',
+    schedule: 'Mon, Wed & Fri · 07:00',
+    place: 'Lakeside loop, café steps',
+    blurb: 'A brisk 3 km walk before work. Ideal if you are building up to your first run.',
+    createdAt: '2026-01-03T00:00:00.000Z'
+  },
+  {
+    id: 'trail-riders',
+    name: 'Weekend Trail Riders',
+    mode: 'in_person',
+    city: 'Bristol',
+    level: 'Intermediate',
+    schedule: 'Sat · 08:00',
+    place: 'Hilltop car park',
+    blurb: 'A 25 km mixed-surface ride with a coffee stop halfway. Helmets are required.',
+    createdAt: '2026-01-02T00:00:00.000Z'
+  },
+  {
+    id: 'online-run-club',
+    name: "Dr. Martin's Online Run Club",
+    mode: 'online',
+    city: '',
+    level: 'All levels',
+    schedule: 'Anytime · weekly check-in',
+    place: 'Online — share your run in the group',
+    blurb: 'A fully online club for readers anywhere: follow the weekly plan, log your runs and cheer each other on.',
+    createdAt: '2026-01-01T00:00:00.000Z'
+  }
+];
+const OFFICIAL_CLUB_IDS = OFFICIAL_CLUBS.map((club) => club.id);
+let clubsSchemaReady = false;
+
+async function ensureTable(db, name, sql) {
   try {
-    await db.prepare('SELECT 1 FROM clubs LIMIT 1').first();
+    await db.prepare(`SELECT 1 FROM ${name} LIMIT 1`).first();
   } catch (err) {
     if (!/no such table/i.test(String(err && err.message))) throw err;
-    await db.prepare(CLUBS_TABLE_SQL).run();
+    await db.prepare(sql).run();
   }
-  clubsTableReady = true;
+}
+
+async function seedOfficialClubs(db) {
+  await db
+    .prepare('INSERT OR IGNORE INTO users (email, username, password_hash, created_at) VALUES (?, ?, ?, ?)')
+    .bind(OFFICIAL_EMAIL, OFFICIAL_USERNAME, '!disabled!', OFFICIAL_CLUBS[OFFICIAL_CLUBS.length - 1].createdAt)
+    .run();
+  const owner = await db
+    .prepare('SELECT id FROM users WHERE email = ? AND username = ?')
+    .bind(OFFICIAL_EMAIL, OFFICIAL_USERNAME)
+    .first();
+  if (!owner) return;
+  for (const club of OFFICIAL_CLUBS) {
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO clubs (id, user_id, name, mode, city, level, schedule, place, blurb, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        club.id,
+        owner.id,
+        club.name,
+        club.mode,
+        club.city || null,
+        club.level,
+        club.schedule,
+        club.place,
+        club.blurb,
+        club.createdAt
+      )
+      .run();
+  }
+}
+
+async function ensureClubsSchema(db) {
+  if (clubsSchemaReady) return;
+  await ensureTable(db, 'clubs', CLUBS_TABLE_SQL);
+  await ensureTable(db, 'club_members', CLUB_MEMBERS_TABLE_SQL);
+  await seedOfficialClubs(db);
+  // Existing clubs created before club_members existed still need an owner row.
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO club_members (club_id, user_id, role, status, created_at, updated_at)
+       SELECT c.id, c.user_id, 'owner', 'active', c.created_at, c.created_at
+       FROM clubs c`
+    )
+    .run();
+  clubsSchemaReady = true;
 }
 
 // Best-effort throttle. Each isolate keeps its own map, so this slows down
@@ -70,17 +177,31 @@ export async function handleApi(request, env, options = {}) {
   if (!db) return fail(500, 'db_unbound', 'The D1 binding "DB" is not configured for this deployment.');
 
   try {
+    if (request.method === 'GET') {
+      const membersMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members$/.exec(path);
+      if (membersMatch) return await getClubMembers(request, db, membersMatch[1]);
+    }
     if (request.method === 'DELETE') {
+      const membershipMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/membership$/.exec(path);
+      if (membershipMatch) return await leaveClub(request, db, membershipMatch[1]);
+      const memberMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members\/(\d+)$/.exec(path);
+      if (memberMatch) return await removeClubMember(request, db, memberMatch[1], memberMatch[2]);
       const clubMatch = /^\/clubs\/([A-Za-z0-9_-]+)$/.exec(path);
       if (clubMatch) return await deleteClub(request, db, clubMatch[1]);
       const match = /^\/answers\/([A-Za-z0-9_-]+)$/.exec(path);
       if (match) return await deleteAnswer(request, db, match[1]);
     }
     if (request.method === 'PUT') {
+      const memberMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members\/(\d+)$/.exec(path);
+      if (memberMatch) return await updateClubMemberRole(request, db, memberMatch[1], memberMatch[2]);
       const match = /^\/clubs\/([A-Za-z0-9_-]+)$/.exec(path);
       if (match) return await updateClub(request, db, match[1]);
     }
     if (request.method === 'POST') {
+      const joinMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/join$/.exec(path);
+      if (joinMatch) return await requestJoinClub(request, db, joinMatch[1]);
+      const approveMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members\/(\d+)\/approve$/.exec(path);
+      if (approveMatch) return await approveClubMember(request, db, approveMatch[1], approveMatch[2]);
       const match = /^\/answers\/([A-Za-z0-9_-]+)\/guidelines$/.exec(path);
       if (match) return await saveAnswerGuidelines(request, db, match[1]);
     }
@@ -716,8 +837,23 @@ function cleanMultiline(value) {
   return String(value == null ? '' : value).replace(/\r\n?/g, '\n').trim();
 }
 
+const CLUB_ROW_SELECT = `SELECT c.id, c.user_id, c.name, c.mode, c.city, c.level, c.schedule, c.place,
+        c.blurb, c.created_at, u.username,
+        (SELECT count(*) FROM club_members m WHERE m.club_id = c.id AND m.status = 'active') AS member_count,
+        (SELECT count(*) FROM club_members m WHERE m.club_id = c.id AND m.status = 'pending') AS pending_count,
+        vm.role AS my_role, vm.status AS my_status
+ FROM clubs c
+ JOIN users u ON u.id = c.user_id
+ LEFT JOIN club_members vm ON vm.club_id = c.id AND vm.user_id = ?`;
+
 function mapClub(row, viewerId) {
   const online = row.mode === 'online';
+  const isOwner = Boolean(viewerId && Number(viewerId) === Number(row.user_id));
+  const status = isOwner ? 'active' : row.my_status || null;
+  const role = isOwner ? 'owner' : row.my_role || null;
+  const active = status === 'active';
+  const myRole = active ? role : null;
+  const canManage = Boolean(viewerId && active && (myRole === 'owner' || myRole === 'moderator'));
   return {
     id: row.id,
     name: row.name,
@@ -728,25 +864,32 @@ function mapClub(row, viewerId) {
     place: row.place || '',
     blurb: row.blurb || '',
     author: row.username || '',
-    mine: Boolean(viewerId && Number(viewerId) === Number(row.user_id)),
+    mine: isOwner,
+    memberCount: Number(row.member_count) || 0,
+    pendingCount: canManage ? Number(row.pending_count) || 0 : 0,
+    myRole,
+    myStatus: status,
+    canManage,
     createdAt: row.created_at
   };
 }
 
+function fetchClubRow(db, id, viewerId) {
+  return db
+    .prepare(`${CLUB_ROW_SELECT} WHERE c.id = ?`)
+    .bind(viewerId || 0, id)
+    .first();
+}
+
 async function listClubs(request, db) {
-  await ensureClubsTable(db);
+  await ensureClubsSchema(db);
   const user = await currentUser(request, db);
+  const viewerId = user ? user.id : 0;
   const { results } = await db
-    .prepare(
-      `SELECT c.id, c.user_id, c.name, c.mode, c.city, c.level, c.schedule, c.place,
-              c.blurb, c.created_at, u.username
-       FROM clubs c
-       JOIN users u ON u.id = c.user_id
-       ORDER BY c.created_at DESC, c.id DESC
-       LIMIT 500`
-    )
+    .prepare(`${CLUB_ROW_SELECT} ORDER BY c.created_at DESC, c.id DESC LIMIT 500`)
+    .bind(viewerId)
     .all();
-  return json(200, { clubs: (results || []).map((row) => mapClub(row, user ? user.id : null)) });
+  return json(200, { clubs: (results || []).map((row) => mapClub(row, viewerId)) });
 }
 
 function parseClubInput(body) {
@@ -796,19 +939,6 @@ function parseClubInput(body) {
   return { club: { name, mode, city, level, schedule, place, blurb } };
 }
 
-function selectClubRow(db, id) {
-  return db
-    .prepare(
-      `SELECT c.id, c.user_id, c.name, c.mode, c.city, c.level, c.schedule, c.place,
-              c.blurb, c.created_at, u.username
-       FROM clubs c
-       JOIN users u ON u.id = c.user_id
-       WHERE c.id = ?`
-    )
-    .bind(id)
-    .first();
-}
-
 async function createClub(request, db) {
   const user = await currentUser(request, db);
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
@@ -818,7 +948,7 @@ async function createClub(request, db) {
   if (parsed.error) return fail(400, parsed.error.code, parsed.error.message);
   const club = parsed.club;
 
-  await ensureClubsTable(db);
+  await ensureClubsSchema(db);
   const now = new Date().toISOString();
   const id = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -829,8 +959,15 @@ async function createClub(request, db) {
     )
     .bind(id, user.id, club.name, club.mode, club.city || null, club.level, club.schedule, club.place, club.blurb, now)
     .run();
+  await db
+    .prepare(
+      `INSERT INTO club_members (club_id, user_id, role, status, created_at, updated_at)
+       VALUES (?, ?, 'owner', 'active', ?, ?)`
+    )
+    .bind(id, user.id, now, now)
+    .run();
 
-  const row = await selectClubRow(db, id);
+  const row = await fetchClubRow(db, id, user.id);
   return json(201, { club: mapClub(row, user.id) });
 }
 
@@ -838,7 +975,7 @@ async function updateClub(request, db, id) {
   const user = await currentUser(request, db);
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
 
-  await ensureClubsTable(db);
+  await ensureClubsSchema(db);
   const existing = await db.prepare('SELECT id, user_id FROM clubs WHERE id = ?').bind(id).first();
   if (!existing) return fail(404, 'club_not_found', 'That club no longer exists.');
   if (Number(existing.user_id) !== Number(user.id)) {
@@ -859,7 +996,7 @@ async function updateClub(request, db, id) {
     .bind(club.name, club.mode, club.city || null, club.level, club.schedule, club.place, club.blurb, id, user.id)
     .run();
 
-  const row = await selectClubRow(db, id);
+  const row = await fetchClubRow(db, id, user.id);
   return json(200, { club: mapClub(row, user.id) });
 }
 
@@ -867,15 +1004,281 @@ async function deleteClub(request, db, id) {
   const user = await currentUser(request, db);
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
 
-  await ensureClubsTable(db);
+  await ensureClubsSchema(db);
   const existing = await db.prepare('SELECT id, user_id FROM clubs WHERE id = ?').bind(id).first();
   if (!existing) return fail(404, 'club_not_found', 'That club no longer exists.');
   if (Number(existing.user_id) !== Number(user.id)) {
     return fail(403, 'forbidden', 'You can only delete your own clubs.');
   }
 
+  await db.prepare('DELETE FROM club_members WHERE club_id = ?').bind(id).run();
   await db.prepare('DELETE FROM clubs WHERE id = ? AND user_id = ?').bind(id, user.id).run();
   return json(200, { ok: true, id });
+}
+
+async function buildMembersPayload(db, clubId, viewer) {
+  const club = await db.prepare('SELECT id, user_id, name FROM clubs WHERE id = ?').bind(clubId).first();
+  if (!club) return null;
+
+  const viewerId = viewer ? Number(viewer.id) : 0;
+  const isOwner = Boolean(viewerId && Number(viewerId) === Number(club.user_id));
+  let myRole = null;
+  let myStatus = null;
+  if (viewerId) {
+    if (isOwner) {
+      myRole = 'owner';
+      myStatus = 'active';
+    } else {
+      const membership = await db
+        .prepare('SELECT role, status FROM club_members WHERE club_id = ? AND user_id = ?')
+        .bind(clubId, viewerId)
+        .first();
+      if (membership) {
+        myRole = membership.role || null;
+        myStatus = membership.status || null;
+      }
+    }
+  }
+  const active = myStatus === 'active';
+  const activeRole = active ? myRole : null;
+  const canManage = Boolean(viewerId && active && (myRole === 'owner' || myRole === 'moderator'));
+
+  const [{ results: memberRows }, pendingResult, clubRow] = await Promise.all([
+    db
+      .prepare(
+        `SELECT m.user_id, m.role, m.created_at, u.username
+         FROM club_members m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.club_id = ? AND m.status = 'active'
+         ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'moderator' THEN 1 ELSE 2 END, m.created_at, u.username`
+      )
+      .bind(clubId)
+      .all(),
+    canManage
+      ? db
+          .prepare(
+            `SELECT m.user_id, m.created_at, u.username
+             FROM club_members m
+             JOIN users u ON u.id = m.user_id
+             WHERE m.club_id = ? AND m.status = 'pending'
+             ORDER BY m.created_at, u.username`
+          )
+          .bind(clubId)
+          .all()
+      : Promise.resolve({ results: [] }),
+    fetchClubRow(db, clubId, viewerId)
+  ]);
+
+  return {
+    club: clubRow ? mapClub(clubRow, viewerId) : null,
+    myRole: activeRole,
+    myStatus: myStatus || null,
+    canManage,
+    isOwner,
+    members: (memberRows || []).map((row) => ({
+      userId: Number(row.user_id),
+      username: row.username,
+      role: row.role,
+      isSelf: Boolean(viewerId && Number(row.user_id) === viewerId),
+      joinedAt: row.created_at
+    })),
+    pending: ((pendingResult && pendingResult.results) || []).map((row) => ({
+      userId: Number(row.user_id),
+      username: row.username,
+      isSelf: Boolean(viewerId && Number(row.user_id) === viewerId),
+      requestedAt: row.created_at
+    }))
+  };
+}
+
+async function loadClubForManagement(db, clubId, user) {
+  const club = await db.prepare('SELECT id, user_id, name FROM clubs WHERE id = ?').bind(clubId).first();
+  if (!club) return { error: fail(404, 'club_not_found', 'That club no longer exists.') };
+
+  const isOwner = Number(club.user_id) === Number(user.id);
+  let role = isOwner ? 'owner' : null;
+  if (!isOwner) {
+    const membership = await db
+      .prepare('SELECT role, status FROM club_members WHERE club_id = ? AND user_id = ?')
+      .bind(clubId, user.id)
+      .first();
+    if (membership && membership.status === 'active') role = membership.role;
+  }
+  if (role !== 'owner' && role !== 'moderator') {
+    return { error: fail(403, 'forbidden', 'Only the club owner or a moderator can manage members.') };
+  }
+  return { club, role };
+}
+
+async function getClubMembers(request, db, id) {
+  await ensureClubsSchema(db);
+  const user = await currentUser(request, db);
+  const payload = await buildMembersPayload(db, id, user);
+  if (!payload) return fail(404, 'club_not_found', 'That club no longer exists.');
+  return json(200, payload);
+}
+
+async function requestJoinClub(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  await ensureClubsSchema(db);
+  const club = await db.prepare('SELECT id, user_id FROM clubs WHERE id = ?').bind(id).first();
+  if (!club) return fail(404, 'club_not_found', 'That club no longer exists.');
+  if (Number(club.user_id) === Number(user.id)) {
+    return fail(400, 'already_owner', 'You already own this club.');
+  }
+
+  const existing = await db
+    .prepare('SELECT role, status FROM club_members WHERE club_id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .first();
+  if (existing) {
+    const payload = await buildMembersPayload(db, id, user);
+    return json(200, {
+      ok: true,
+      requestPending: existing.status === 'pending',
+      alreadyMember: existing.status === 'active',
+      ...payload
+    });
+  }
+
+  // Official sample clubs have no human moderator, so they approve instantly.
+  const autoApprove = OFFICIAL_CLUB_IDS.indexOf(id) !== -1;
+  const now = new Date().toISOString();
+  try {
+    await db
+      .prepare(
+        `INSERT INTO club_members (club_id, user_id, role, status, created_at, updated_at)
+         VALUES (?, ?, 'member', ?, ?, ?)`
+      )
+      .bind(id, user.id, autoApprove ? 'active' : 'pending', now, now)
+      .run();
+  } catch (err) {
+    if (!/UNIQUE|PRIMARY/i.test(String(err && err.message))) throw err;
+  }
+  const payload = await buildMembersPayload(db, id, user);
+  return json(201, { ok: true, requestPending: !autoApprove, autoApproved: autoApprove, ...payload });
+}
+
+async function leaveClub(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  await ensureClubsSchema(db);
+  const club = await db.prepare('SELECT id, user_id FROM clubs WHERE id = ?').bind(id).first();
+  if (!club) return fail(404, 'club_not_found', 'That club no longer exists.');
+  if (Number(club.user_id) === Number(user.id)) {
+    return fail(400, 'owner_cannot_leave', 'The club owner cannot leave. Delete the club instead.');
+  }
+
+  const existing = await db
+    .prepare('SELECT role, status FROM club_members WHERE club_id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .first();
+  if (!existing) return fail(404, 'membership_not_found', 'You are not a member of this club.');
+
+  await db.prepare('DELETE FROM club_members WHERE club_id = ? AND user_id = ?').bind(id, user.id).run();
+  const payload = await buildMembersPayload(db, id, user);
+  return json(200, {
+    ok: true,
+    left: existing.status === 'active',
+    cancelled: existing.status === 'pending',
+    ...payload
+  });
+}
+
+async function approveClubMember(request, db, id, memberId) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  await ensureClubsSchema(db);
+  const access = await loadClubForManagement(db, id, user);
+  if (access.error) return access.error;
+
+  const targetId = Number(memberId);
+  const target = await db
+    .prepare('SELECT user_id, role, status FROM club_members WHERE club_id = ? AND user_id = ?')
+    .bind(id, targetId)
+    .first();
+  if (!target) return fail(404, 'request_not_found', 'That join request was not found.');
+  if (Number(target.user_id) === Number(access.club.user_id)) {
+    return fail(403, 'owner_role_fixed', 'The club owner does not need approval.');
+  }
+
+  if (target.status === 'pending') {
+    await db
+      .prepare(
+        `UPDATE club_members SET status = 'active', role = 'member', updated_at = ?
+         WHERE club_id = ? AND user_id = ? AND status = 'pending'`
+      )
+      .bind(new Date().toISOString(), id, targetId)
+      .run();
+  }
+  const payload = await buildMembersPayload(db, id, user);
+  return json(200, { ok: true, ...payload });
+}
+
+async function updateClubMemberRole(request, db, id, memberId) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  await ensureClubsSchema(db);
+  const access = await loadClubForManagement(db, id, user);
+  if (access.error) return access.error;
+
+  const targetId = Number(memberId);
+  if (Number(access.club.user_id) === targetId) {
+    return fail(403, 'owner_role_fixed', 'The owner role cannot be changed.');
+  }
+  const target = await db
+    .prepare('SELECT user_id, role, status FROM club_members WHERE club_id = ? AND user_id = ?')
+    .bind(id, targetId)
+    .first();
+  if (!target || target.status !== 'active') {
+    return fail(404, 'member_not_found', 'That member was not found.');
+  }
+
+  const body = await readJson(request);
+  const role = body.role === 'moderator' ? 'moderator' : body.role === 'member' ? 'member' : '';
+  if (!role) return fail(400, 'invalid_role', 'Role must be member or moderator.');
+
+  if (target.role !== role) {
+    await db
+      .prepare('UPDATE club_members SET role = ?, updated_at = ? WHERE club_id = ? AND user_id = ?')
+      .bind(role, new Date().toISOString(), id, targetId)
+      .run();
+  }
+  const payload = await buildMembersPayload(db, id, user);
+  return json(200, { ok: true, ...payload });
+}
+
+async function removeClubMember(request, db, id, memberId) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  await ensureClubsSchema(db);
+  const access = await loadClubForManagement(db, id, user);
+  if (access.error) return access.error;
+
+  const targetId = Number(memberId);
+  if (Number(access.club.user_id) === targetId) {
+    return fail(403, 'owner_cannot_be_removed', 'The club owner cannot be removed.');
+  }
+  const target = await db
+    .prepare('SELECT user_id, role, status FROM club_members WHERE club_id = ? AND user_id = ?')
+    .bind(id, targetId)
+    .first();
+  if (!target) return fail(404, 'member_not_found', 'That member or request was not found.');
+
+  await db.prepare('DELETE FROM club_members WHERE club_id = ? AND user_id = ?').bind(id, targetId).run();
+  const payload = await buildMembersPayload(db, id, user);
+  return json(200, {
+    ok: true,
+    removed: target.status === 'active',
+    rejected: target.status === 'pending',
+    ...payload
+  });
 }
 
 /* ---------------------------------------------------------- geolocation */

@@ -877,6 +877,145 @@ main {
   white-space: pre-line;
 }
 
+.badge.joined {
+  border-color: #bfe0d1;
+  background: #eaf7f0;
+  color: #23724a;
+}
+
+.badge.role-mod {
+  border-color: #d9cdea;
+  background: #f3eefa;
+  color: #5c4286;
+}
+
+.badge.pending {
+  border-color: #ecd9ad;
+  background: #fcf5e5;
+  color: #7a5a1c;
+}
+
+.club-readonly-note {
+  margin: 0 0 12px;
+}
+
+.club-members {
+  display: grid;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.member-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #125d84;
+}
+
+.member-section-title .count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e9f4fa;
+  color: #1a7096;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.member-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.member-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  border: 1px solid #dce9f0;
+  border-radius: 6px;
+  background: #f8fcfe;
+}
+
+.member-who {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13.5px;
+  color: #1c3745;
+}
+
+.member-who strong {
+  overflow-wrap: anywhere;
+}
+
+.member-you {
+  font-size: 11.5px;
+  color: #6f8794;
+}
+
+.member-role {
+  padding: 1px 8px;
+  border: 1px solid #d5e0e6;
+  border-radius: 999px;
+  background: #f0f5f8;
+  color: #52707f;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.member-role.owner {
+  border-color: #d9cdea;
+  background: #f3eefa;
+  color: #5c4286;
+}
+
+.member-role.moderator {
+  border-color: #c8dff0;
+  background: #e8f3fc;
+  color: #236c9a;
+}
+
+.member-role.member {
+  border-color: #d5e0e6;
+  background: #f0f5f8;
+  color: #52707f;
+}
+
+.member-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.member-role-select {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid #cbdbe4;
+  border-radius: 5px;
+  background: #fff;
+  color: #1c3745;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.member-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: #7d93a0;
+}
+
 /* -------------------------------- news --------------------------------- */
 
 .news-list {

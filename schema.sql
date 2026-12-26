@@ -54,7 +54,21 @@ CREATE TABLE IF NOT EXISTS clubs (
   created_at TEXT NOT NULL
 );
 
+-- Club membership and join requests. role is 'owner', 'moderator' or 'member';
+-- status is 'active' or 'pending' (a join request waiting for approval).
+CREATE TABLE IF NOT EXISTS club_members (
+  club_id TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'member',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (club_id, user_id)
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS answers_user_question ON answers (user_id, lower(question));
 CREATE INDEX IF NOT EXISTS answers_user_created ON answers (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 CREATE INDEX IF NOT EXISTS clubs_created ON clubs (created_at DESC);
+CREATE INDEX IF NOT EXISTS club_members_user ON club_members (user_id, status);
+CREATE INDEX IF NOT EXISTS club_members_club ON club_members (club_id, status);
