@@ -899,10 +899,10 @@ async function reanswerAnswer(request, db, id) {
     .first();
   if (!existing) return fail(404, 'answer_not_found', 'That question no longer exists.');
   if (Number(existing.user_id) !== Number(user.id)) {
-    return fail(403, 'forbidden', 'You can only regenerate answers to your own questions.');
+    return fail(403, 'forbidden', 'You can only answer your own questions again.');
   }
   if ((Number(existing.reanswer_count) || 0) >= MAX_REANSWERS) {
-    return fail(409, 'reanswer_limit_reached', `This question has reached the limit of ${MAX_REANSWERS} regenerations.`);
+    return fail(409, 'reanswer_limit_reached', `This question has already been answered again ${MAX_REANSWERS} times.`);
   }
 
   const now = new Date().toISOString();
@@ -917,7 +917,7 @@ async function reanswerAnswer(request, db, id) {
   if (!updated || !updated.meta || Number(updated.meta.changes) < 1) {
     const still = await db.prepare('SELECT id FROM answers WHERE id = ?').bind(id).first();
     if (!still) return fail(404, 'answer_not_found', 'That question no longer exists.');
-    return fail(409, 'reanswer_limit_reached', `This question has reached the limit of ${MAX_REANSWERS} regenerations.`);
+    return fail(409, 'reanswer_limit_reached', `This question has already been answered again ${MAX_REANSWERS} times.`);
   }
 
   if (guidelinesJson) {

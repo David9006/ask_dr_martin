@@ -1845,8 +1845,8 @@
 
   function reanswerButtonLabel(remaining) {
     return remaining > 0
-      ? 'Regenerate answer (' + remaining + ' left)'
-      : 'Regenerate answer (limit reached)';
+      ? 'Answer again (' + remaining + ' left)'
+      : 'Answer again (limit reached)';
   }
 
   function reanswerButtonHtml(remaining) {
@@ -1855,7 +1855,7 @@
         escapeHtml(reanswerButtonLabel(remaining)) + '</button>';
     }
     return '<button class="btn ghost small" type="button" id="reanswer-answer" disabled' +
-      ' title="This question has reached the limit of 5 regenerations.">' +
+      ' title="This question has already been answered again 5 times.">' +
       escapeHtml(reanswerButtonLabel(0)) + '</button>';
   }
 
@@ -2016,7 +2016,7 @@
       reanswerButton.textContent = reanswerButtonLabel(currentAnswerReanswersRemaining);
       if (currentAnswerReanswersRemaining <= 0) {
         reanswerButton.disabled = true;
-        reanswerButton.title = 'This question has reached the limit of 5 regenerations.';
+        reanswerButton.title = 'This question has already been answered again 5 times.';
       } else {
         reanswerButton.addEventListener('click', startReanswer);
       }
@@ -2108,8 +2108,8 @@
       }
       toast(
         remainingLocal > 0
-          ? 'Answer regenerated — ' + remainingLocal + ' left.'
-          : 'Answer regenerated — limit reached.',
+          ? 'Answer updated — ' + remainingLocal + ' left.'
+          : 'Answer updated — limit reached.',
         'success'
       );
       return;
@@ -2144,8 +2144,8 @@
       }
       toast(
         remaining > 0
-          ? 'Answer regenerated — ' + remaining + ' left.'
-          : 'Answer regenerated — limit reached.',
+          ? 'Answer updated — ' + remaining + ' left.'
+          : 'Answer updated — limit reached.',
         'success'
       );
     }).catch(function (err) {
@@ -2164,28 +2164,28 @@
       }
       if (err && err.code === 'reanswer_limit_reached') {
         restoreReanswerSnapshot(snapshot, 0);
-        toast(err.message || 'This question has reached the limit of 5 regenerations.', 'error');
+        toast(err.message || 'This question has already been answered again 5 times.', 'error');
         return;
       }
       if (err && err.code === 'invalid_session') {
         restoreReanswerSnapshot(snapshot);
-        toast('Your session expired — log in again to regenerate this answer.', 'error');
+        toast('Your session expired — log in again to retry this question.', 'error');
         return;
       }
       restoreReanswerSnapshot(snapshot);
-      toast((err && err.message) || 'Could not regenerate the answer. Try again.', 'error');
+      toast((err && err.message) || 'Could not answer the question again. Try again.', 'error');
     });
   }
 
   function startReanswer() {
     if (!currentAnswerId || !currentAnswerCanDelete) return;
     if (currentAnswerReanswersRemaining <= 0) {
-      toast('This question has reached the limit of 5 regenerations.', 'error');
+      toast('This question has already been answered again 5 times.', 'error');
       return;
     }
     var snapshot = reanswerSnapshot();
     if (!snapshot.localOnly && !ADM.auth.getUser()) {
-      promptLogin('Log in again to regenerate this answer.');
+      promptLogin('Log in again to retry this question.');
       return;
     }
 
@@ -2198,7 +2198,7 @@
     ai.whenReady().then(function (settings) {
       if (run !== askRun) return;
       if (!ai.isConfigured(settings)) {
-        toast('Add an API key in User settings to regenerate answers.', 'error');
+        toast('Add an API key in User settings to answer questions again.', 'error');
         openSettings('ai');
         return;
       }
@@ -2233,17 +2233,17 @@
             var timeoutInfo = ai.describeError({ code: 'timeout' });
             toast(timeoutInfo.message, 'error');
           } else {
-            toast('Regeneration cancelled — showing the previous answer.', 'info');
+            toast('Cancelled — showing the previous answer.', 'info');
           }
           return;
         }
         var info = ai.describeError(err);
         restoreReanswerSnapshot(snapshot);
-        toast(info.message || 'Could not regenerate the answer.', 'error');
+        toast(info.message || 'Could not answer the question again.', 'error');
       });
     }).catch(function () {
       restoreReanswerSnapshot(snapshot);
-      toast('Could not regenerate the answer. Try again.', 'error');
+      toast('Could not answer the question again. Try again.', 'error');
     });
   }
 
