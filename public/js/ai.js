@@ -411,19 +411,45 @@
       '\n\nThe reader is signed in as "' + name + '". Greet them as "Hi ' + greeted + ',".';
   }
 
+  function followUpPrompt(question) {
+    return 'Now answer this follow-up question as a complete answer in the same format:\n' +
+      String(question || '');
+  }
+
   function questionPrompt(question, context) {
     var prior = String(context || '').trim();
     if (!prior) return question;
-    return 'Earlier in this conversation:\n\n' + prior +
-      '\n\nNow answer this follow-up question as a complete answer in the same format:\n' +
-      String(question || '');
+    return 'Earlier in this conversation:\n\n' + prior + '\n\n' + followUpPrompt(question);
+  }
+
+  function normalizeHistory(history) {
+    if (!Array.isArray(history)) return [];
+    var items = [];
+    history.forEach(function (item) {
+      if (!item) return;
+      var question = String(item.question || '').trim();
+      var answer = String(item.answer || '').trim();
+      if (!question || !answer) return;
+      items.push({ question: question, answer: answer });
+    });
+    return items;
+  }
+
+  function historyPrompt(history) {
+    var items = normalizeHistory(history);
+    if (!items.length) return '';
+    return items.map(function (item, index) {
+      return 'Previous question ' + (index + 1) + ':\n' + item.question +
+        '\n\nDr. Martin\'s answer:\n' + item.answer;
+    }).join('\n\n');
   }
 
   async function generateGuidelines(question, answer, options) {
     var settings = (options && options.settings) || loadSettings();
     if (!settings.apiKey) return null;
 
-    var prior = String((options && options.context) || '').trim();
+    var prior = historyPrompt(options && options.history) ||
+      String((options && options.context) || '').trim();
     var context =
       (prior ? 'Earlier in this conversation:\n' + prior + '\n\n' : '') +
       'Reader question:\n' + String(question || '').trim() +
@@ -444,15 +470,23 @@
     var signal = options && options.signal;
     var readerName = options && options.readerName;
     var context = options && options.context;
+    var history = normalizeHistory(options && options.history);
 
     if (!settings.apiKey) {
       throw new AIError('unconfigured', 'No API key is configured.');
     }
 
-    var raw = await chatCompletion(settings, [
-      { role: 'system', content: systemPromptFor(readerName) },
-      { role: 'user', content: questionPrompt(question, context) }
-    ], { temperature: 0.7, signal: signal });
+    var messages = [{ role: 'system', content: systemPromptFor(readerName) }];
+    history.forEach(function (item) {
+      messages.push({ role: 'user', content: item.question });
+      messages.push({ role: 'assistant', content: item.answer });
+    });
+    messages.push({
+      role: 'user',
+      content: history.length ? followUpPrompt(question) : questionPrompt(question, context)
+    });
+
+    var raw = await chatCompletion(settings, messages, { temperature: 0.7, signal: signal });
 
     var parsed = parseAnswerWithGuidelines(raw);
     if (!parsed.text) {
@@ -464,7 +498,8 @@
         parsed.guidelines = await generateGuidelines(question, parsed.text, {
           settings: settings,
           signal: signal,
-          context: context
+          context: context,
+          history: history
         });
       } catch (err) {
         if (err && err.name === 'AbortError') throw err;

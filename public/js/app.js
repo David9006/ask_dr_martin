@@ -2354,18 +2354,16 @@
     if (thread.serverBacked) loadThreadFollowUps(thread);
   }
 
-  function buildThreadContext(beforeKey) {
-    if (!currentThread || !currentThread.entries) return '';
-    var parts = [];
+  function buildThreadHistory(beforeKey) {
+    if (!currentThread || !currentThread.entries) return [];
+    var items = [];
     for (var i = 0; i < currentThread.entries.length; i += 1) {
       var entry = currentThread.entries[i];
       if (beforeKey && entry.key === beforeKey) break;
-      if (!entry.text) continue;
-      parts.push('Question: ' + entry.question + '\nDr. Martin\'s answer: ' + entry.text);
+      if (!entry.question || !entry.text) continue;
+      items.push({ question: entry.question, answer: entry.text });
     }
-    var context = parts.join('\n\n');
-    if (context.length > 12000) context = context.slice(context.length - 12000);
-    return context;
+    return items;
   }
 
   function applySavedRoot(thread, saved) {
@@ -2612,7 +2610,7 @@
         settings: settings,
         signal: controller.signal,
         readerName: account ? account.username : '',
-        context: entry.isFollowUp ? buildThreadContext(entry.key) : ''
+        history: buildThreadHistory(entry.key)
       }).then(function (result) {
         clearTimeout(timer);
         if (activeController !== controller) return;
@@ -2686,7 +2684,7 @@
           settings: settings,
           signal: controller.signal,
           readerName: account ? account.username : '',
-          context: buildThreadContext(null)
+          history: buildThreadHistory(null)
         }).then(function (result) {
           clearTimeout(timer);
           if (activeController !== controller) return;
@@ -2832,7 +2830,7 @@
     var answer = entry.text;
     var targetId = entry.id;
     var targetLocalOnly = entry.localOnly;
-    var context = entry.isFollowUp ? buildThreadContext(entry.key) : '';
+    var history = entry.isFollowUp ? buildThreadHistory(entry.key) : [];
     showGuidelinesLoading();
     openModal(guidelinesModal);
 
@@ -2842,7 +2840,7 @@
         renderGuidelines(null);
         return;
       }
-      return ADM.ai.generateGuidelines(question, answer, { settings: settings, context: context }).then(function (generated) {
+      return ADM.ai.generateGuidelines(question, answer, { settings: settings, history: history }).then(function (generated) {
         if (!generated) {
           if (run === guidelinesRun) renderGuidelines(null);
           return;
