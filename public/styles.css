@@ -1506,8 +1506,6 @@ main {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  margin-left: 14px;
-  padding-left: 20px;
 }
 
 .thread-status .answer-question {
@@ -1524,13 +1522,6 @@ main {
 
 .thread-entry.is-busy .answer-question {
   opacity: .82;
-}
-
-@media (max-width: 640px) {
-  .thread-followups {
-    margin-left: 5px;
-    padding-left: 13px;
-  }
 }
 
 .notice {
