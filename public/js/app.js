@@ -95,6 +95,7 @@
     });
 
     if (name === 'clubs') ensureClubLocation();
+    if (name === 'home') fitLatestPreview();
 
     if (!options || options.updateHash !== false) {
       var hash = '#' + name;
@@ -2395,7 +2396,9 @@
     };
   }
 
-  function preview(text) {
+  var latestPreviewSource = '';
+
+  function previewText(text) {
     var paragraphs = String(text || '').split(/\n{2,}/).map(function (block) {
       return block.trim();
     }).filter(function (block) {
@@ -2409,22 +2412,75 @@
     if (ADM.markdown && typeof ADM.markdown.toPlainText === 'function') {
       joined = ADM.markdown.toPlainText(joined);
     }
-    var flat = joined.replace(/\s+/g, ' ').trim();
-    if (flat.length <= 190) return flat;
-    return flat.slice(0, 187).replace(/[,;:.\s]+$/, '') + '…';
+    return joined.replace(/\s+/g, ' ').trim().slice(0, 4000);
   }
+
+  function truncatePreview(text, max) {
+    if (text.length <= max) return text;
+    var cut = text.slice(0, max - 1);
+    var space = cut.lastIndexOf(' ');
+    if (space > 0 && cut.length - space < 24) cut = cut.slice(0, space);
+    return cut.replace(/[,;:.\s]+$/, '') + '…';
+  }
+
+  function fitLatestPreview(source) {
+    if (typeof source === 'string') latestPreviewSource = source;
+    if (!homeLatest) return;
+    var target = homeLatest.querySelector('.home-side-preview');
+    if (!target) return;
+    if (!latestPreviewSource) {
+      target.textContent = '';
+      return;
+    }
+
+    var singleColumn = typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 900px)').matches;
+    if (singleColumn) {
+      target.textContent = truncatePreview(latestPreviewSource, 420);
+      return;
+    }
+
+    target.textContent = latestPreviewSource;
+    var available = target.clientHeight;
+    if (available <= 0) {
+      target.textContent = truncatePreview(latestPreviewSource, 420);
+      return;
+    }
+    if (target.scrollHeight <= available + 1) return;
+
+    var lo = 0;
+    var hi = latestPreviewSource.length;
+    while (lo < hi) {
+      var mid = Math.ceil((lo + hi) / 2);
+      target.textContent = latestPreviewSource.slice(0, mid) + '…';
+      if (target.scrollHeight <= available + 1) lo = mid;
+      else hi = mid - 1;
+    }
+    target.textContent = truncatePreview(latestPreviewSource, lo + 1);
+  }
+
+  var homePreviewTimer = null;
+  window.addEventListener('resize', function () {
+    if (homePreviewTimer) clearTimeout(homePreviewTimer);
+    homePreviewTimer = setTimeout(function () {
+      homePreviewTimer = null;
+      fitLatestPreview();
+    }, 80);
+  });
 
   function renderHome() {
     if (!homeLatest) return;
 
     var item = latestAnswer();
     if (item) {
+      var source = previewText(item.text);
       homeLatest.innerHTML =
         '<p class="home-eyebrow">' + escapeHtml(item.eyebrow) + '</p>' +
         '<p class="home-side-question">' + escapeHtml(item.question) + '</p>' +
-        '<p class="home-side-preview">' + escapeHtml(preview(item.text)) + '</p>' +
+        '<p class="home-side-preview">' + escapeHtml(truncatePreview(source, 420)) + '</p>' +
         '<span class="home-side-meta">' + escapeHtml(item.meta) + '</span>' +
         '<button class="btn ghost small" type="button" id="home-latest-read">Read the answer</button>';
+      fitLatestPreview(source);
 
       var readButton = $('#home-latest-read');
       if (readButton) {
@@ -2443,6 +2499,7 @@
         });
       }
     } else {
+      latestPreviewSource = '';
       homeLatest.innerHTML = '<p class="home-side-empty">No answers yet. Ask the first question above.</p>';
     }
 
