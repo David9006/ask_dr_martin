@@ -1262,6 +1262,51 @@ main {
   color: #14435c;
 }
 
+.answer-question .katex,
+.qa-item-question .katex,
+.home-side-question .katex,
+.delete-target .katex {
+  font-size: 1.04em;
+}
+
+.answer-question .katex-display,
+.qa-item-question .katex-display,
+.home-side-question .katex-display,
+.delete-target .katex-display {
+  margin: 6px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.answer-question .katex-display > .katex,
+.qa-item-question .katex-display > .katex,
+.home-side-question .katex-display > .katex,
+.delete-target .katex-display > .katex {
+  white-space: nowrap;
+}
+
+.answer-question code,
+.qa-item-question code,
+.home-side-question code,
+.delete-target code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #eef5f8;
+  color: #1f4b60;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .9em;
+}
+
+.answer-question a,
+.qa-item-question a,
+.home-side-question a,
+.delete-target a {
+  color: #0d6e97;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
 .answer-body {
   font-size: 14.5px;
   line-height: 1.7;

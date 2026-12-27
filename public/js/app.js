@@ -1909,10 +1909,18 @@
     }).join('');
   }
 
+  function formatQuestion(text) {
+    var source = String(text == null ? '' : text);
+    if (ADM.markdown && typeof ADM.markdown.renderInline === 'function') {
+      return ADM.markdown.renderInline(source);
+    }
+    return escapeHtml(source);
+  }
+
   function answerHead(question, eyebrow) {
     return (
       '<p class="answer-eyebrow">' + escapeHtml(eyebrow) + '</p>' +
-      '<h3 class="answer-question">' + escapeHtml(question) + '</h3>'
+      '<h3 class="answer-question">' + formatQuestion(question) + '</h3>'
     );
   }
 
@@ -2340,7 +2348,7 @@
         : 'This removes the question and its answer from the shared Q&A for everyone. This cannot be undone.';
     }
     if (deleteTarget) {
-      deleteTarget.textContent = questionText || '';
+      deleteTarget.innerHTML = questionText ? formatQuestion(questionText) : '';
       deleteTarget.hidden = !questionText;
     }
     if (confirmDeleteButton) {
@@ -2545,7 +2553,7 @@
     qaList.innerHTML = items.map(function (item) {
       return (
         '<li><button class="qa-item" type="button" data-qa-id="' + escapeHtml(item.id) + '" data-qa-kind="' + item.kind + '">' +
-          '<span class="qa-item-question">' + escapeHtml(item.question) + '</span>' +
+          '<span class="qa-item-question">' + formatQuestion(item.question) + '</span>' +
           '<span class="qa-item-meta">' + escapeHtml(item.meta) + '</span>' +
         '</button></li>'
       );
@@ -2740,7 +2748,7 @@
       var source = previewText(item.text);
       homeLatest.innerHTML =
         '<p class="home-eyebrow">' + escapeHtml(item.eyebrow) + '</p>' +
-        '<p class="home-side-question">' + escapeHtml(item.question) + '</p>' +
+        '<p class="home-side-question">' + formatQuestion(item.question) + '</p>' +
         '<p class="home-side-preview">' + escapeHtml(truncatePreview(source, 420)) + '</p>' +
         '<span class="home-side-meta">' + escapeHtml(item.meta) + '</span>' +
         '<button class="btn ghost small" type="button" id="home-latest-read">Read the answer</button>';
