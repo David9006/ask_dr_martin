@@ -1844,9 +1844,7 @@
   }
 
   function reanswerButtonLabel(remaining) {
-    return remaining > 0
-      ? 'Answer again (' + remaining + ' left)'
-      : 'Answer again (limit reached)';
+    return 'Answer again (' + Math.max(0, remaining) + ' left)';
   }
 
   function reanswerButtonHtml(remaining) {
@@ -2106,12 +2104,7 @@
           reanswersRemaining: remainingLocal
         });
       }
-      toast(
-        remainingLocal > 0
-          ? 'Answer updated — ' + remainingLocal + ' left.'
-          : 'Answer updated — limit reached.',
-        'success'
-      );
+      toast('Answer updated — ' + remainingLocal + ' left.', 'success');
       return;
     }
 
@@ -2142,12 +2135,7 @@
           reanswersRemaining: remaining
         });
       }
-      toast(
-        remaining > 0
-          ? 'Answer updated — ' + remaining + ' left.'
-          : 'Answer updated — limit reached.',
-        'success'
-      );
+      toast('Answer updated — ' + remaining + ' left.', 'success');
     }).catch(function (err) {
       if (err && err.code === 'answer_not_found') {
         feed.items = feed.items.filter(function (entry) {
