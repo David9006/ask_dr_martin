@@ -187,6 +187,18 @@
     });
   }
 
+  function reanswerAnswer(id, answer, guidelines) {
+    return request('/api/answers/' + encodeURIComponent(id) + '/reanswer', {
+      method: 'POST',
+      body: { answer: answer, guidelines: guidelines || null }
+    }).then(function (payload) {
+      return {
+        answer: payload.answer || null,
+        updated: Boolean(payload.updated)
+      };
+    });
+  }
+
   function deleteAnswer(id) {
     return request('/api/answers/' + encodeURIComponent(id), { method: 'DELETE' });
   }
@@ -363,6 +375,7 @@
     findQuestion: findQuestion,
     saveAnswer: saveAnswer,
     saveGuidelines: saveGuidelines,
+    reanswerAnswer: reanswerAnswer,
     deleteAnswer: deleteAnswer,
     listClubs: listClubs,
     createClub: createClub,

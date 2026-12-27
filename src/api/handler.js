@@ -6,26 +6,44 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 8;
 const MAX_QUESTION = 500;
 const MAX_ANSWER = 8000;
+const MAX_REANSWERS = 5;
 
-// answer_guidelines was added after the initial deployment. Create it on first
-// use so code can ship before (or without) a manual wrangler migration; the
-// schema.sql statement stays the source of truth for fresh databases.
+// answer_guidelines was added after the initial deployment, and reanswer_count
+// was added later still. Create/alter them on first use so code can ship before
+// (or without) a manual wrangler migration; schema.sql stays the source of
+// truth for fresh databases.
 const GUIDELINES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS answer_guidelines (
   answer_id TEXT PRIMARY KEY REFERENCES answers(id) ON DELETE CASCADE,
   content TEXT NOT NULL,
   created_at TEXT NOT NULL
 )`;
+const REANSWER_COLUMN_SQL = 'ALTER TABLE answers ADD COLUMN reanswer_count INTEGER NOT NULL DEFAULT 0';
 let guidelinesTableReady = false;
+let reanswerColumnReady = false;
 
 async function ensureAnswerGuidelinesTable(db) {
-  if (guidelinesTableReady) return;
-  try {
-    await db.prepare('SELECT 1 FROM answer_guidelines LIMIT 1').first();
-  } catch (err) {
-    if (!/no such table/i.test(String(err && err.message))) throw err;
-    await db.prepare(GUIDELINES_TABLE_SQL).run();
+  if (!guidelinesTableReady) {
+    try {
+      await db.prepare('SELECT 1 FROM answer_guidelines LIMIT 1').first();
+    } catch (err) {
+      if (!/no such table/i.test(String(err && err.message))) throw err;
+      await db.prepare(GUIDELINES_TABLE_SQL).run();
+    }
+    guidelinesTableReady = true;
   }
-  guidelinesTableReady = true;
+  if (!reanswerColumnReady) {
+    try {
+      await db.prepare('SELECT reanswer_count FROM answers LIMIT 1').first();
+    } catch (err) {
+      if (!/no such column/i.test(String(err && err.message))) throw err;
+      try {
+        await db.prepare(REANSWER_COLUMN_SQL).run();
+      } catch (alterErr) {
+        if (!/duplicate column/i.test(String(alterErr && alterErr.message))) throw alterErr;
+      }
+    }
+    reanswerColumnReady = true;
+  }
 }
 
 const CLUBS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clubs (
@@ -247,6 +265,8 @@ export async function handleApi(request, env, options = {}) {
       if (joinMatch) return await requestJoinClub(request, db, joinMatch[1]);
       const approveMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members\/(\d+)\/approve$/.exec(path);
       if (approveMatch) return await approveClubMember(request, db, approveMatch[1], approveMatch[2]);
+      const reanswerMatch = /^\/answers\/([A-Za-z0-9_-]+)\/reanswer$/.exec(path);
+      if (reanswerMatch) return await reanswerAnswer(request, db, reanswerMatch[1]);
       const match = /^\/answers\/([A-Za-z0-9_-]+)\/guidelines$/.exec(path);
       if (match) return await saveAnswerGuidelines(request, db, match[1]);
     }
@@ -591,13 +611,22 @@ function serializeGuidelines(raw) {
   return json.length <= MAX_GUIDELINES_BYTES ? json : null;
 }
 
+function reanswerFields(row) {
+  const count = Math.max(0, Number(row.reanswer_count) || 0);
+  return {
+    reanswerCount: count,
+    reanswersRemaining: Math.max(0, MAX_REANSWERS - count)
+  };
+}
+
 function mapAnswer(row) {
   return {
     id: row.id,
     question: row.question,
     answer: row.answer,
     guidelines: parseGuidelines(row.guidelines),
-    createdAt: row.created_at
+    createdAt: row.created_at,
+    ...reanswerFields(row)
   };
 }
 
@@ -610,7 +639,8 @@ function mapPublicAnswer(row, viewerId) {
     author: row.username,
     mine,
     guidelines: parseGuidelines(row.guidelines),
-    createdAt: row.created_at
+    createdAt: row.created_at,
+    ...reanswerFields(row)
   };
 }
 
@@ -639,7 +669,7 @@ async function findDuplicateAnswer(db, question) {
 
   return db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.created_at, u.username, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -674,7 +704,7 @@ async function listPublicQuestions(request, db) {
   const [{ results }, count] = await Promise.all([
     db
       .prepare(
-        `SELECT a.id, a.question, a.answer, a.created_at, a.user_id, u.username, g.content AS guidelines
+        `SELECT a.id, a.question, a.answer, a.reanswer_count, a.created_at, a.user_id, u.username, g.content AS guidelines
          FROM answers a
          JOIN users u ON u.id = a.user_id
          LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -717,7 +747,7 @@ async function listAnswers(request, db) {
   await ensureAnswerGuidelinesTable(db);
   const { results } = await db
     .prepare(
-      `SELECT a.id, a.question, a.answer, a.created_at, g.content AS guidelines
+      `SELECT a.id, a.question, a.answer, a.reanswer_count, a.created_at, g.content AS guidelines
        FROM answers a
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
        WHERE a.user_id = ?
@@ -787,7 +817,7 @@ async function saveAnswer(request, db) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.created_at, u.username, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -839,7 +869,7 @@ async function saveAnswerGuidelines(request, db, id) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.created_at, u.username, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -849,6 +879,71 @@ async function saveAnswerGuidelines(request, db, id) {
     .first();
   if (!row) return fail(404, 'answer_not_found', 'That question no longer exists.');
   return json(200, { answer: mapPublicAnswer(row, user.id), updated });
+}
+
+async function reanswerAnswer(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  const body = await readJson(request);
+  const answer = String(body.answer || '').trim();
+  if (answer.length < 1 || answer.length > MAX_ANSWER) {
+    return fail(400, 'invalid_answer', `An answer needs 1 to ${MAX_ANSWER} characters.`);
+  }
+  const guidelinesJson = serializeGuidelines(body.guidelines);
+  await ensureAnswerGuidelinesTable(db);
+
+  const existing = await db
+    .prepare('SELECT id, user_id, reanswer_count FROM answers WHERE id = ?')
+    .bind(id)
+    .first();
+  if (!existing) return fail(404, 'answer_not_found', 'That question no longer exists.');
+  if (Number(existing.user_id) !== Number(user.id)) {
+    return fail(403, 'forbidden', 'You can only regenerate answers to your own questions.');
+  }
+  if ((Number(existing.reanswer_count) || 0) >= MAX_REANSWERS) {
+    return fail(409, 'reanswer_limit_reached', `This question has reached the limit of ${MAX_REANSWERS} regenerations.`);
+  }
+
+  const now = new Date().toISOString();
+  const updated = await db
+    .prepare(
+      `UPDATE answers
+       SET answer = ?, reanswer_count = reanswer_count + 1
+       WHERE id = ? AND user_id = ? AND reanswer_count < ?`
+    )
+    .bind(answer, id, user.id, MAX_REANSWERS)
+    .run();
+  if (!updated || !updated.meta || Number(updated.meta.changes) < 1) {
+    const still = await db.prepare('SELECT id FROM answers WHERE id = ?').bind(id).first();
+    if (!still) return fail(404, 'answer_not_found', 'That question no longer exists.');
+    return fail(409, 'reanswer_limit_reached', `This question has reached the limit of ${MAX_REANSWERS} regenerations.`);
+  }
+
+  if (guidelinesJson) {
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO answer_guidelines (answer_id, content, created_at)
+         VALUES (?, ?, ?)`
+      )
+      .bind(id, guidelinesJson, now)
+      .run();
+  } else {
+    await db.prepare('DELETE FROM answer_guidelines WHERE answer_id = ?').bind(id).run();
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.created_at, u.username, g.content AS guidelines
+       FROM answers a
+       JOIN users u ON u.id = a.user_id
+       LEFT JOIN answer_guidelines g ON g.answer_id = a.id
+       WHERE a.id = ?`
+    )
+    .bind(id)
+    .first();
+  if (!row) return fail(404, 'answer_not_found', 'That question no longer exists.');
+  return json(200, { ok: true, updated: true, answer: mapPublicAnswer(row, user.id) });
 }
 
 async function deleteAnswer(request, db, id) {

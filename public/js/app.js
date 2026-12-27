@@ -1826,6 +1826,38 @@
   var currentAnswerId = null;
   var currentAnswerLocalOnly = false;
   var currentAnswerQuestion = '';
+  var MAX_REANSWERS = 5;
+  var currentAnswerMeta = '';
+  var currentAnswerEyebrow = '';
+  var currentAnswerCanDelete = false;
+  var currentAnswerReanswersRemaining = 0;
+
+  function remainingReanswers(source) {
+    if (!source) return 0;
+    if (typeof source.reanswersRemaining === 'number' && isFinite(source.reanswersRemaining)) {
+      return Math.max(0, Math.min(MAX_REANSWERS, source.reanswersRemaining));
+    }
+    var used = typeof source.reanswerCount === 'number'
+      ? source.reanswerCount
+      : typeof source.reanswers === 'number' ? source.reanswers : 0;
+    return Math.max(0, MAX_REANSWERS - Math.max(0, used));
+  }
+
+  function reanswerButtonLabel(remaining) {
+    return remaining > 0
+      ? 'Regenerate answer (' + remaining + ' left)'
+      : 'Regenerate answer (limit reached)';
+  }
+
+  function reanswerButtonHtml(remaining) {
+    if (remaining > 0) {
+      return '<button class="btn ghost small" type="button" id="reanswer-answer">' +
+        escapeHtml(reanswerButtonLabel(remaining)) + '</button>';
+    }
+    return '<button class="btn ghost small" type="button" id="reanswer-answer" disabled' +
+      ' title="This question has reached the limit of 5 regenerations.">' +
+      escapeHtml(reanswerButtonLabel(0)) + '</button>';
+  }
 
   function scrollToQAPanel() {
     var panel = tabPanels.qa;
@@ -1923,14 +1955,19 @@
     currentAnswerId = opts.id || null;
     currentAnswerLocalOnly = Boolean(opts.localOnly);
     currentAnswerQuestion = opts.question || '';
-    var canDelete = Boolean(opts.canDelete && currentAnswerId);
+    currentAnswerMeta = opts.meta || '';
+    currentAnswerEyebrow = opts.eyebrow || 'Dr. Martin answers';
+    var canModify = Boolean(opts.canDelete && currentAnswerId);
+    currentAnswerCanDelete = canModify;
+    currentAnswerReanswersRemaining = canModify ? remainingReanswers(opts) : 0;
     showQAAnswer();
     answerBody.innerHTML =
       answerHead(opts.question, opts.eyebrow || 'Dr. Martin answers') +
       '<div class="answer-body">' + formatAnswer(opts.text) + '</div>' +
       '<div class="answer-foot"><span>' + escapeHtml(opts.meta || '') + '</span>' +
         '<div class="answer-foot-actions">' +
-          (canDelete ? '<button class="btn ghost small danger" type="button" id="delete-answer">Delete question</button>' : '') +
+          (canModify ? reanswerButtonHtml(currentAnswerReanswersRemaining) : '') +
+          (canModify ? '<button class="btn ghost small danger" type="button" id="delete-answer">Delete question</button>' : '') +
           '<button class="btn ghost small" type="button" id="copy-answer">Copy answer</button>' +
         '</div>' +
       '</div>';
@@ -1950,6 +1987,11 @@
       });
     }
 
+    var reanswerButton = $('#reanswer-answer');
+    if (reanswerButton && !reanswerButton.disabled) {
+      reanswerButton.addEventListener('click', startReanswer);
+    }
+
     var deleteButton = $('#delete-answer');
     if (deleteButton) {
       deleteButton.addEventListener('click', function () {
@@ -1958,21 +2000,251 @@
     }
   }
 
-  function ensureDeleteAction(answerId, questionText, localOnly) {
+  function ensureOwnerAnswerActions(answerId, questionText, localOnly, reanswersRemaining) {
     if (!answerId || !answerBody) return;
     currentAnswerId = answerId;
     currentAnswerLocalOnly = Boolean(localOnly);
+    currentAnswerCanDelete = true;
+    currentAnswerReanswersRemaining = remainingReanswers({ reanswersRemaining: reanswersRemaining });
     var actions = answerBody.querySelector('.answer-foot-actions');
-    if (!actions || actions.querySelector('#delete-answer')) return;
-    var button = document.createElement('button');
-    button.type = 'button';
-    button.id = 'delete-answer';
-    button.className = 'btn ghost small danger';
-    button.textContent = 'Delete question';
-    button.addEventListener('click', function () {
-      openDeleteConfirm(answerId, questionText, localOnly);
+    if (!actions) return;
+    if (!actions.querySelector('#reanswer-answer')) {
+      var reanswerButton = document.createElement('button');
+      reanswerButton.type = 'button';
+      reanswerButton.id = 'reanswer-answer';
+      reanswerButton.className = 'btn ghost small';
+      reanswerButton.textContent = reanswerButtonLabel(currentAnswerReanswersRemaining);
+      if (currentAnswerReanswersRemaining <= 0) {
+        reanswerButton.disabled = true;
+        reanswerButton.title = 'This question has reached the limit of 5 regenerations.';
+      } else {
+        reanswerButton.addEventListener('click', startReanswer);
+      }
+      actions.insertBefore(reanswerButton, actions.firstChild);
+    }
+    if (!actions.querySelector('#delete-answer')) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.id = 'delete-answer';
+      button.className = 'btn ghost small danger';
+      button.textContent = 'Delete question';
+      button.addEventListener('click', function () {
+        openDeleteConfirm(answerId, questionText, localOnly);
+      });
+      actions.insertBefore(button, actions.firstChild);
+    }
+  }
+
+  function reanswerSnapshot() {
+    return {
+      question: currentAnswerQuestion,
+      text: currentAnswerText,
+      eyebrow: currentAnswerEyebrow,
+      meta: currentAnswerMeta,
+      id: currentAnswerId,
+      canDelete: currentAnswerCanDelete,
+      localOnly: currentAnswerLocalOnly,
+      guidelines: currentAnswerGuidelines,
+      reanswersRemaining: currentAnswerReanswersRemaining
+    };
+  }
+
+  function restoreReanswerSnapshot(snapshot, reanswersRemaining) {
+    if (!snapshot || currentAnswerId !== snapshot.id || !answerEl || answerEl.hidden) return;
+    showAnswer({
+      question: snapshot.question,
+      text: snapshot.text,
+      eyebrow: snapshot.eyebrow,
+      meta: snapshot.meta,
+      id: snapshot.id,
+      canDelete: snapshot.canDelete,
+      localOnly: snapshot.localOnly,
+      guidelines: snapshot.guidelines,
+      reanswersRemaining: typeof reanswersRemaining === 'number'
+        ? reanswersRemaining
+        : snapshot.reanswersRemaining
     });
-    actions.insertBefore(button, actions.firstChild);
+  }
+
+  function saveReansweredAnswer(snapshot, result) {
+    var guidelines = normalizeGuidelines(result.guidelines);
+
+    if (snapshot.localOnly || String(snapshot.id).indexOf('h-') === 0) {
+      var updatedEntry = null;
+      history = history.map(function (entry) {
+        if (entry.id !== snapshot.id) return entry;
+        entry.answer = result.text;
+        entry.guidelines = guidelines;
+        entry.reanswers = (Number(entry.reanswers) || 0) + 1;
+        updatedEntry = entry;
+        return entry;
+      });
+      if (!updatedEntry) {
+        renderQAList();
+        renderHome();
+        if (currentAnswerId === snapshot.id) {
+          showQAList(false);
+          toast('That question is no longer saved on this device.', 'error');
+        }
+        return;
+      }
+      writeJSON(STORAGE.history, history);
+      uncacheGuidelinesFor(snapshot.id);
+      renderQAList();
+      renderHome();
+      var remainingLocal = Math.max(0, MAX_REANSWERS - (Number(updatedEntry.reanswers) || 0));
+      if (currentAnswerId === snapshot.id && answerEl && !answerEl.hidden) {
+        showAnswer({
+          question: snapshot.question,
+          text: updatedEntry.answer,
+          eyebrow: snapshot.eyebrow,
+          meta: snapshot.meta,
+          id: snapshot.id,
+          canDelete: true,
+          localOnly: true,
+          guidelines: updatedEntry.guidelines,
+          reanswersRemaining: remainingLocal
+        });
+      }
+      toast(
+        remainingLocal > 0
+          ? 'Answer regenerated — ' + remainingLocal + ' left.'
+          : 'Answer regenerated — limit reached.',
+        'success'
+      );
+      return;
+    }
+
+    ADM.auth.reanswerAnswer(snapshot.id, result.text, guidelines).then(function (saved) {
+      var answer = saved && saved.answer ? saved.answer : null;
+      if (!answer) throw new Error('The server did not return the updated answer.');
+      feed.items.forEach(function (entry) {
+        if (entry.id !== snapshot.id) return;
+        entry.answer = answer.answer;
+        entry.guidelines = answer.guidelines;
+        entry.reanswerCount = answer.reanswerCount;
+        entry.reanswersRemaining = answer.reanswersRemaining;
+      });
+      uncacheGuidelinesFor(snapshot.id);
+      cacheFeedGuidelines(snapshot.id, answer.guidelines);
+      renderQAList();
+      renderHome();
+      var remaining = remainingReanswers(answer);
+      if (currentAnswerId === snapshot.id && answerEl && !answerEl.hidden) {
+        showAnswer({
+          question: snapshot.question,
+          text: answer.answer,
+          eyebrow: snapshot.eyebrow,
+          meta: snapshot.meta,
+          id: snapshot.id,
+          canDelete: true,
+          guidelines: answer.guidelines,
+          reanswersRemaining: remaining
+        });
+      }
+      toast(
+        remaining > 0
+          ? 'Answer regenerated — ' + remaining + ' left.'
+          : 'Answer regenerated — limit reached.',
+        'success'
+      );
+    }).catch(function (err) {
+      if (err && err.code === 'answer_not_found') {
+        feed.items = feed.items.filter(function (entry) {
+          return entry.id !== snapshot.id;
+        });
+        feed.total = Math.max(0, feed.total - 1);
+        renderQAList();
+        renderHome();
+        if (currentAnswerId === snapshot.id) {
+          showQAList(false);
+          toast('That question no longer exists.', 'error');
+        }
+        return;
+      }
+      if (err && err.code === 'reanswer_limit_reached') {
+        restoreReanswerSnapshot(snapshot, 0);
+        toast(err.message || 'This question has reached the limit of 5 regenerations.', 'error');
+        return;
+      }
+      if (err && err.code === 'invalid_session') {
+        restoreReanswerSnapshot(snapshot);
+        toast('Your session expired — log in again to regenerate this answer.', 'error');
+        return;
+      }
+      restoreReanswerSnapshot(snapshot);
+      toast((err && err.message) || 'Could not regenerate the answer. Try again.', 'error');
+    });
+  }
+
+  function startReanswer() {
+    if (!currentAnswerId || !currentAnswerCanDelete) return;
+    if (currentAnswerReanswersRemaining <= 0) {
+      toast('This question has reached the limit of 5 regenerations.', 'error');
+      return;
+    }
+    var snapshot = reanswerSnapshot();
+    if (!snapshot.localOnly && !ADM.auth.getUser()) {
+      promptLogin('Log in again to regenerate this answer.');
+      return;
+    }
+
+    if (activeController) {
+      var previous = activeController;
+      activeController = null;
+      previous.abort();
+    }
+    var run = ++askRun;
+    ai.whenReady().then(function (settings) {
+      if (run !== askRun) return;
+      if (!ai.isConfigured(settings)) {
+        toast('Add an API key in User settings to regenerate answers.', 'error');
+        openSettings('ai');
+        return;
+      }
+      if (currentAnswerId !== snapshot.id || !answerEl || answerEl.hidden) return;
+
+      showPending(snapshot.question, 'Dr. Martin is reading your question again…');
+      var controller = new AbortController();
+      activeController = controller;
+      var timedOut = false;
+      var timer = setTimeout(function () {
+        timedOut = true;
+        controller.abort();
+      }, 45000);
+
+      var account = ADM.auth.getUser();
+      ai.ask(snapshot.question, {
+        settings: settings,
+        signal: controller.signal,
+        readerName: account ? account.username : ''
+      }).then(function (result) {
+        clearTimeout(timer);
+        if (activeController !== controller) return;
+        activeController = null;
+        saveReansweredAnswer(snapshot, result);
+      }).catch(function (err) {
+        clearTimeout(timer);
+        if (activeController !== controller) return;
+        activeController = null;
+        if (err && err.name === 'AbortError') {
+          restoreReanswerSnapshot(snapshot);
+          if (timedOut) {
+            var timeoutInfo = ai.describeError({ code: 'timeout' });
+            toast(timeoutInfo.message, 'error');
+          } else {
+            toast('Regeneration cancelled — showing the previous answer.', 'info');
+          }
+          return;
+        }
+        var info = ai.describeError(err);
+        restoreReanswerSnapshot(snapshot);
+        toast(info.message || 'Could not regenerate the answer.', 'error');
+      });
+    }).catch(function () {
+      restoreReanswerSnapshot(snapshot);
+      toast('Could not regenerate the answer. Try again.', 'error');
+    });
   }
 
   function saveHistoryGuidelines(id, guidelines) {
@@ -2152,13 +2424,13 @@
     });
   }
 
-  function showPending(question) {
+  function showPending(question, message) {
     showQAAnswer();
     answerBody.innerHTML =
       answerHead(question, 'Your question') +
       '<div class="typing" role="status">' +
         '<span class="dot"></span><span class="dot"></span><span class="dot"></span>' +
-        '<span class="typing-text">Dr. Martin is reading your question…</span>' +
+        '<span class="typing-text">' + escapeHtml(message || 'Dr. Martin is reading your question…') + '</span>' +
       '</div>' +
       '<div class="answer-actions"><button class="btn ghost small" type="button" id="cancel-ask">Cancel</button></div>';
 
@@ -2208,6 +2480,7 @@
       question: question,
       answer: answer,
       guidelines: normalizeGuidelines(guidelines),
+      reanswers: 0,
       at: new Date().toISOString()
     };
     history.unshift(entry);
@@ -2354,6 +2627,7 @@
         meta: 'Answered ' + formatDate(mine.createdAt),
         id: mine.id,
         canDelete: true,
+        reanswersRemaining: remainingReanswers(mine),
         guidelines: mine.guidelines
       };
     }
@@ -2368,6 +2642,7 @@
         id: local.id,
         canDelete: true,
         localOnly: true,
+        reanswersRemaining: remainingReanswers(local),
         guidelines: local.guidelines
       };
     }
@@ -2381,6 +2656,7 @@
         meta: 'Asked by ' + shared.author + ' · ' + formatDate(shared.createdAt),
         id: shared.id,
         canDelete: shared.mine,
+        reanswersRemaining: remainingReanswers(shared),
         guidelines: shared.guidelines
       };
     }
@@ -2494,6 +2770,7 @@
             id: item.id,
             canDelete: item.canDelete,
             localOnly: item.localOnly,
+            reanswersRemaining: item.reanswersRemaining,
             guidelines: item.guidelines
           });
         });
@@ -2559,6 +2836,7 @@
           meta: 'Answered by Dr. Martin · ' + formatDate(shared.createdAt),
           id: shared.id,
           canDelete: shared.mine,
+          reanswersRemaining: remainingReanswers(shared),
           guidelines: shared.guidelines
         });
         return;
@@ -2577,6 +2855,7 @@
           id: entry.id,
           canDelete: true,
           localOnly: true,
+          reanswersRemaining: remainingReanswers(entry),
           guidelines: entry.guidelines
         });
         return;
@@ -2669,6 +2948,7 @@
       meta: entry.mine
         ? 'Answered by Dr. Martin · ' + formatDate(entry.createdAt)
         : 'Asked by ' + entry.author + ' · ' + formatDate(entry.createdAt),
+      reanswersRemaining: remainingReanswers(entry),
       guidelines: entry.guidelines
     };
   }
@@ -2708,6 +2988,7 @@
             id: local.id,
             canDelete: true,
             localOnly: true,
+            reanswersRemaining: remainingReanswers(local),
             guidelines: local.guidelines
           }
         };
@@ -2821,7 +3102,12 @@
               if (saved.answer.guidelines) {
                 currentAnswerGuidelines = normalizeGuidelines(saved.answer.guidelines) || currentAnswerGuidelines;
               }
-              ensureDeleteAction(saved.answer.id, question, Boolean(saved.localOnly));
+              ensureOwnerAnswerActions(
+                saved.answer.id,
+                question,
+                Boolean(saved.localOnly),
+                saved.answer.reanswersRemaining
+              );
               if (!saved.answer.guidelines && currentAnswerGuidelines) {
                 persistGeneratedGuidelines(saved.answer.id, Boolean(saved.localOnly), currentAnswerGuidelines)
                   .then(function (stored) {
