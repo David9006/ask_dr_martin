@@ -411,11 +411,21 @@
       '\n\nThe reader is signed in as "' + name + '". Greet them as "Hi ' + greeted + ',".';
   }
 
+  function questionPrompt(question, context) {
+    var prior = String(context || '').trim();
+    if (!prior) return question;
+    return 'Earlier in this conversation:\n\n' + prior +
+      '\n\nNow answer this follow-up question as a complete answer in the same format:\n' +
+      String(question || '');
+  }
+
   async function generateGuidelines(question, answer, options) {
     var settings = (options && options.settings) || loadSettings();
     if (!settings.apiKey) return null;
 
+    var prior = String((options && options.context) || '').trim();
     var context =
+      (prior ? 'Earlier in this conversation:\n' + prior + '\n\n' : '') +
       'Reader question:\n' + String(question || '').trim() +
       '\n\nDr. Martin\'s answer:\n' + String(answer || '').trim() +
       '\n\nWrite the topic-specific guidelines that sit behind the "click here" link.' +
@@ -433,6 +443,7 @@
     var settings = (options && options.settings) || loadSettings();
     var signal = options && options.signal;
     var readerName = options && options.readerName;
+    var context = options && options.context;
 
     if (!settings.apiKey) {
       throw new AIError('unconfigured', 'No API key is configured.');
@@ -440,7 +451,7 @@
 
     var raw = await chatCompletion(settings, [
       { role: 'system', content: systemPromptFor(readerName) },
-      { role: 'user', content: question }
+      { role: 'user', content: questionPrompt(question, context) }
     ], { temperature: 0.7, signal: signal });
 
     var parsed = parseAnswerWithGuidelines(raw);
@@ -452,7 +463,8 @@
       try {
         parsed.guidelines = await generateGuidelines(question, parsed.text, {
           settings: settings,
-          signal: signal
+          signal: signal,
+          context: context
         });
       } catch (err) {
         if (err && err.name === 'AbortError') throw err;

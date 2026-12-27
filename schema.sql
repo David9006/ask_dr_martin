@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS answers (
   question TEXT NOT NULL,
   answer TEXT NOT NULL,
   reanswer_count INTEGER NOT NULL DEFAULT 0,
+  -- Root questions leave this NULL. Follow-ups point at the root answer id
+  -- (or an archive thread id such as 'seed-running').
+  thread_id TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -73,7 +76,9 @@ CREATE TABLE IF NOT EXISTS app_meta (
   value TEXT NOT NULL
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS answers_user_question ON answers (user_id, lower(question));
+-- The root-question unique index and the follow-up thread index are created
+-- lazily by ensureAnswerSchema() after thread_id has been added, so this file
+-- can also be applied to databases created before follow-ups existed.
 CREATE INDEX IF NOT EXISTS answers_user_created ON answers (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 CREATE INDEX IF NOT EXISTS clubs_created ON clubs (created_at DESC);

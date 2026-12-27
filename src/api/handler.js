@@ -8,42 +8,50 @@ const MAX_QUESTION = 500;
 const MAX_ANSWER = 8000;
 const MAX_REANSWERS = 5;
 
-// answer_guidelines was added after the initial deployment, and reanswer_count
-// was added later still. Create/alter them on first use so code can ship before
-// (or without) a manual wrangler migration; schema.sql stays the source of
-// truth for fresh databases.
+// answer_guidelines, reanswer_count and thread_id were added after the initial
+// deployment. Create/alter them on first use so code can ship before (or
+// without) a manual wrangler migration; schema.sql stays the source of truth
+// for fresh databases.
 const GUIDELINES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS answer_guidelines (
   answer_id TEXT PRIMARY KEY REFERENCES answers(id) ON DELETE CASCADE,
   content TEXT NOT NULL,
   created_at TEXT NOT NULL
 )`;
 const REANSWER_COLUMN_SQL = 'ALTER TABLE answers ADD COLUMN reanswer_count INTEGER NOT NULL DEFAULT 0';
-let guidelinesTableReady = false;
-let reanswerColumnReady = false;
+const THREAD_COLUMN_SQL = 'ALTER TABLE answers ADD COLUMN thread_id TEXT';
+const ROOT_QUESTION_INDEX_SQL =
+  'CREATE UNIQUE INDEX IF NOT EXISTS answers_user_root_question ON answers (user_id, lower(question)) WHERE thread_id IS NULL';
+const THREAD_INDEX_SQL = 'CREATE INDEX IF NOT EXISTS answers_thread ON answers (thread_id, created_at)';
+const ARCHIVE_THREAD_IDS = new Set(['seed-running']);
+let answerSchemaReady = false;
 
-async function ensureAnswerGuidelinesTable(db) {
-  if (!guidelinesTableReady) {
-    try {
-      await db.prepare('SELECT 1 FROM answer_guidelines LIMIT 1').first();
-    } catch (err) {
-      if (!/no such table/i.test(String(err && err.message))) throw err;
-      await db.prepare(GUIDELINES_TABLE_SQL).run();
-    }
-    guidelinesTableReady = true;
+async function ensureAnswerSchema(db) {
+  if (answerSchemaReady) return;
+  try {
+    await db.prepare('SELECT 1 FROM answer_guidelines LIMIT 1').first();
+  } catch (err) {
+    if (!/no such table/i.test(String(err && err.message))) throw err;
+    await db.prepare(GUIDELINES_TABLE_SQL).run();
   }
-  if (!reanswerColumnReady) {
+  for (const [column, sql] of [
+    ['reanswer_count', REANSWER_COLUMN_SQL],
+    ['thread_id', THREAD_COLUMN_SQL]
+  ]) {
     try {
-      await db.prepare('SELECT reanswer_count FROM answers LIMIT 1').first();
+      await db.prepare(`SELECT ${column} FROM answers LIMIT 1`).first();
     } catch (err) {
       if (!/no such column/i.test(String(err && err.message))) throw err;
       try {
-        await db.prepare(REANSWER_COLUMN_SQL).run();
+        await db.prepare(sql).run();
       } catch (alterErr) {
         if (!/duplicate column/i.test(String(alterErr && alterErr.message))) throw alterErr;
       }
     }
-    reanswerColumnReady = true;
   }
+  await db.prepare('DROP INDEX IF EXISTS answers_user_question').run();
+  await db.prepare(ROOT_QUESTION_INDEX_SQL).run();
+  await db.prepare(THREAD_INDEX_SQL).run();
+  answerSchemaReady = true;
 }
 
 const CLUBS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clubs (
@@ -243,6 +251,8 @@ export async function handleApi(request, env, options = {}) {
     if (request.method === 'GET') {
       const membersMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members$/.exec(path);
       if (membersMatch) return await getClubMembers(request, db, membersMatch[1]);
+      const followUpsMatch = /^\/questions\/([A-Za-z0-9_-]+)\/followups$/.exec(path);
+      if (followUpsMatch) return await listFollowUps(request, db, followUpsMatch[1]);
     }
     if (request.method === 'DELETE') {
       const membershipMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/membership$/.exec(path);
@@ -269,6 +279,8 @@ export async function handleApi(request, env, options = {}) {
       if (reanswerMatch) return await reanswerAnswer(request, db, reanswerMatch[1]);
       const match = /^\/answers\/([A-Za-z0-9_-]+)\/guidelines$/.exec(path);
       if (match) return await saveAnswerGuidelines(request, db, match[1]);
+      const followUpMatch = /^\/questions\/([A-Za-z0-9_-]+)\/followups$/.exec(path);
+      if (followUpMatch) return await saveFollowUp(request, db, followUpMatch[1]);
     }
 
     switch (route) {
@@ -625,6 +637,7 @@ function mapAnswer(row) {
     question: row.question,
     answer: row.answer,
     guidelines: parseGuidelines(row.guidelines),
+    threadId: row.thread_id || null,
     createdAt: row.created_at,
     ...reanswerFields(row)
   };
@@ -639,6 +652,7 @@ function mapPublicAnswer(row, viewerId) {
     author: row.username,
     mine,
     guidelines: parseGuidelines(row.guidelines),
+    threadId: row.thread_id || null,
     createdAt: row.created_at,
     ...reanswerFields(row)
   };
@@ -659,17 +673,17 @@ function normalizeQuestionKey(text) {
 async function findDuplicateAnswer(db, question) {
   const key = normalizeQuestionKey(question);
   if (!key) return null;
-  await ensureAnswerGuidelinesTable(db);
+  await ensureAnswerSchema(db);
 
   const { results } = await db
-    .prepare('SELECT id, question FROM answers ORDER BY created_at DESC, id DESC')
+    .prepare('SELECT id, question FROM answers WHERE thread_id IS NULL ORDER BY created_at DESC, id DESC')
     .all();
   const match = (results || []).find((row) => normalizeQuestionKey(row.question) === key);
   if (!match) return null;
 
   return db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -698,22 +712,23 @@ async function listPublicQuestions(request, db) {
   const limit = clampInt(url.searchParams.get('limit'), FEED_DEFAULT, 1, FEED_MAX);
   const offset = clampInt(url.searchParams.get('offset'), 0, 0, Number.MAX_SAFE_INTEGER);
 
-  await ensureAnswerGuidelinesTable(db);
+  await ensureAnswerSchema(db);
   const user = await currentUser(request, db);
 
   const [{ results }, count] = await Promise.all([
     db
       .prepare(
-        `SELECT a.id, a.question, a.answer, a.reanswer_count, a.created_at, a.user_id, u.username, g.content AS guidelines
+        `SELECT a.id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, a.user_id, u.username, g.content AS guidelines
          FROM answers a
          JOIN users u ON u.id = a.user_id
          LEFT JOIN answer_guidelines g ON g.answer_id = a.id
+         WHERE a.thread_id IS NULL
          ORDER BY a.created_at DESC, a.id DESC
          LIMIT ? OFFSET ?`
       )
       .bind(limit, offset)
       .all(),
-    db.prepare('SELECT count(*) AS total FROM answers').first()
+    db.prepare('SELECT count(*) AS total FROM answers WHERE thread_id IS NULL').first()
   ]);
 
   return json(200, {
@@ -744,13 +759,13 @@ async function listAnswers(request, db) {
   const user = await currentUser(request, db);
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
 
-  await ensureAnswerGuidelinesTable(db);
+  await ensureAnswerSchema(db);
   const { results } = await db
     .prepare(
-      `SELECT a.id, a.question, a.answer, a.reanswer_count, a.created_at, g.content AS guidelines
+      `SELECT a.id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, g.content AS guidelines
        FROM answers a
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
-       WHERE a.user_id = ?
+       WHERE a.user_id = ? AND a.thread_id IS NULL
        ORDER BY a.created_at DESC`
     )
     .bind(user.id)
@@ -774,7 +789,7 @@ async function saveAnswer(request, db) {
     return fail(400, 'invalid_answer', `An answer needs 1 to ${MAX_ANSWER} characters.`);
   }
   const guidelinesJson = serializeGuidelines(body.guidelines);
-  await ensureAnswerGuidelinesTable(db);
+  await ensureAnswerSchema(db);
 
   const duplicate = await findDuplicateAnswer(db, question);
   if (duplicate) {
@@ -817,7 +832,7 @@ async function saveAnswer(request, db) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -842,7 +857,7 @@ async function saveAnswerGuidelines(request, db, id) {
     return fail(400, 'invalid_guidelines', 'Guidelines are missing or invalid.');
   }
 
-  await ensureAnswerGuidelinesTable(db);
+  await ensureAnswerSchema(db);
   const answer = await db.prepare('SELECT id FROM answers WHERE id = ?').bind(id).first();
   if (!answer) return fail(404, 'answer_not_found', 'That question no longer exists.');
 
@@ -869,7 +884,7 @@ async function saveAnswerGuidelines(request, db, id) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -891,7 +906,7 @@ async function reanswerAnswer(request, db, id) {
     return fail(400, 'invalid_answer', `An answer needs 1 to ${MAX_ANSWER} characters.`);
   }
   const guidelinesJson = serializeGuidelines(body.guidelines);
-  await ensureAnswerGuidelinesTable(db);
+  await ensureAnswerSchema(db);
 
   const existing = await db
     .prepare('SELECT id, user_id, reanswer_count FROM answers WHERE id = ?')
@@ -934,7 +949,7 @@ async function reanswerAnswer(request, db, id) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -946,17 +961,99 @@ async function reanswerAnswer(request, db, id) {
   return json(200, { ok: true, updated: true, answer: mapPublicAnswer(row, user.id) });
 }
 
+async function listFollowUps(request, db, threadId) {
+  await ensureAnswerSchema(db);
+  const user = await currentUser(request, db);
+  const { results } = await db
+    .prepare(
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+       FROM answers a
+       JOIN users u ON u.id = a.user_id
+       LEFT JOIN answer_guidelines g ON g.answer_id = a.id
+       WHERE a.thread_id = ?
+       ORDER BY a.created_at ASC, a.id ASC`
+    )
+    .bind(threadId)
+    .all();
+
+  return json(200, {
+    threadId,
+    followUps: (results || []).map((row) => mapPublicAnswer(row, user ? user.id : null))
+  });
+}
+
+async function saveFollowUp(request, db, threadId) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  const body = await readJson(request);
+  const question = String(body.question || '').trim();
+  const answer = String(body.answer || '').trim();
+  if (question.length < 3 || question.length > MAX_QUESTION) {
+    return fail(400, 'invalid_question', `A question needs 3 to ${MAX_QUESTION} characters.`);
+  }
+  if (answer.length < 1 || answer.length > MAX_ANSWER) {
+    return fail(400, 'invalid_answer', `An answer needs 1 to ${MAX_ANSWER} characters.`);
+  }
+  const guidelinesJson = serializeGuidelines(body.guidelines);
+  await ensureAnswerSchema(db);
+
+  if (!ARCHIVE_THREAD_IDS.has(threadId)) {
+    const root = await db
+      .prepare('SELECT id FROM answers WHERE id = ? AND thread_id IS NULL')
+      .bind(threadId)
+      .first();
+    if (!root) return fail(404, 'answer_not_found', 'That question no longer exists.');
+  }
+
+  const now = new Date().toISOString();
+  const id = `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  await db
+    .prepare(
+      `INSERT INTO answers (id, user_id, question, answer, reanswer_count, thread_id, created_at)
+       VALUES (?, ?, ?, ?, 0, ?, ?)`
+    )
+    .bind(id, user.id, question, answer, threadId, now)
+    .run();
+
+  if (guidelinesJson) {
+    await db
+      .prepare('INSERT INTO answer_guidelines (answer_id, content, created_at) VALUES (?, ?, ?)')
+      .bind(id, guidelinesJson, now)
+      .run();
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+       FROM answers a
+       JOIN users u ON u.id = a.user_id
+       LEFT JOIN answer_guidelines g ON g.answer_id = a.id
+       WHERE a.id = ?`
+    )
+    .bind(id)
+    .first();
+  return json(201, { followUp: mapPublicAnswer(row, user.id) });
+}
+
 async function deleteAnswer(request, db, id) {
   const user = await currentUser(request, db);
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
 
-  const row = await db.prepare('SELECT id, user_id FROM answers WHERE id = ?').bind(id).first();
+  await ensureAnswerSchema(db);
+  const row = await db.prepare('SELECT id, user_id, thread_id FROM answers WHERE id = ?').bind(id).first();
   if (!row) return fail(404, 'answer_not_found', 'That question no longer exists.');
   if (Number(row.user_id) !== Number(user.id)) {
     return fail(403, 'forbidden', 'You can only delete your own questions.');
   }
 
-  await ensureAnswerGuidelinesTable(db);
+  if (!row.thread_id) {
+    const children = await db.prepare('SELECT id FROM answers WHERE thread_id = ?').bind(id).all();
+    for (const child of children.results || []) {
+      await db.prepare('DELETE FROM answer_guidelines WHERE answer_id = ?').bind(child.id).run();
+    }
+    await db.prepare('DELETE FROM answers WHERE thread_id = ?').bind(id).run();
+  }
   await db.prepare('DELETE FROM answer_guidelines WHERE answer_id = ?').bind(id).run();
   await db.prepare('DELETE FROM answers WHERE id = ? AND user_id = ?').bind(id, user.id).run();
   return json(200, { ok: true, id });

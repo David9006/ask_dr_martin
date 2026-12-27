@@ -1487,6 +1487,72 @@ main {
   margin-top: 14px;
 }
 
+.qa-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.thread-entry {
+  min-width: 0;
+}
+
+.thread-entry .answer-foot {
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.thread-followups {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-left: 14px;
+  padding-left: 20px;
+  border-left: 2px solid #d9e7ee;
+}
+
+.thread-followup {
+  position: relative;
+}
+
+.thread-followup::before {
+  content: "";
+  position: absolute;
+  left: -22px;
+  top: 7px;
+  width: 14px;
+  height: 2px;
+  background: #d9e7ee;
+}
+
+.thread-status .answer-question {
+  margin-bottom: 8px;
+}
+
+.thread-status .notice {
+  margin-bottom: 10px;
+}
+
+.thread-status .typing {
+  margin-bottom: 4px;
+}
+
+.thread-entry.is-busy .answer-question {
+  opacity: .82;
+}
+
+@media (max-width: 640px) {
+  .thread-followups {
+    margin-left: 5px;
+    padding-left: 13px;
+  }
+
+  .thread-followup::before {
+    left: -15px;
+    width: 9px;
+  }
+}
+
 .notice {
   margin: 0 0 14px;
   padding: 11px 14px;

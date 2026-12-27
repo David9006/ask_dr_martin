@@ -203,6 +203,22 @@
     return request('/api/answers/' + encodeURIComponent(id), { method: 'DELETE' });
   }
 
+  function listFollowUps(threadId) {
+    return request('/api/questions/' + encodeURIComponent(threadId) + '/followups')
+      .then(function (payload) {
+        return payload.followUps || [];
+      });
+  }
+
+  function saveFollowUp(threadId, question, answer, guidelines) {
+    return request('/api/questions/' + encodeURIComponent(threadId) + '/followups', {
+      method: 'POST',
+      body: { question: question, answer: answer, guidelines: guidelines || null }
+    }).then(function (payload) {
+      return { followUp: payload.followUp || null };
+    });
+  }
+
   function listClubs() {
     return request('/api/clubs').then(function (payload) {
       return payload.clubs || [];
@@ -377,6 +393,8 @@
     saveGuidelines: saveGuidelines,
     reanswerAnswer: reanswerAnswer,
     deleteAnswer: deleteAnswer,
+    listFollowUps: listFollowUps,
+    saveFollowUp: saveFollowUp,
     listClubs: listClubs,
     createClub: createClub,
     updateClub: updateClub,

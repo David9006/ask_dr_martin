@@ -6,7 +6,8 @@
 
   var STORAGE = {
     history: 'adm.qa.history',
-    guidelines: 'adm.qa.guidelines'
+    guidelines: 'adm.qa.guidelines',
+    followups: 'adm.qa.followups'
   };
   var MAX_HISTORY = 20;
   var MAX_CACHED_GUIDELINES = 50;
@@ -96,6 +97,7 @@
 
     if (name === 'clubs') ensureClubLocation();
     if (name === 'home') fitLatestPreview();
+    syncHeroPlaceholder();
 
     if (!options || options.updateHash !== false) {
       var hash = '#' + name;
@@ -335,6 +337,7 @@
         loadFeed(true, { quiet: true });
         loadClubs();
       }
+      syncHeroPlaceholder();
       return;
     }
 
@@ -1504,7 +1507,8 @@
     var guidelinesLink = event.target.closest('[data-open-guidelines]');
     if (guidelinesLink) {
       event.preventDefault();
-      openGuidelinesModal();
+      var entryHost = guidelinesLink.closest('[data-entry-key]');
+      openGuidelinesModal(entryHost ? entryHost.getAttribute('data-entry-key') : null);
     }
   });
 
@@ -1823,14 +1827,14 @@
   var deleteTarget = $('#delete-target');
   var confirmDeleteButton = $('#confirm-delete');
   var pendingDelete = null;
-  var currentAnswerId = null;
-  var currentAnswerLocalOnly = false;
-  var currentAnswerQuestion = '';
+  var currentThread = null;
+  var entrySeq = 0;
   var MAX_REANSWERS = 5;
-  var currentAnswerMeta = '';
-  var currentAnswerEyebrow = '';
-  var currentAnswerCanDelete = false;
-  var currentAnswerReanswersRemaining = 0;
+
+  function nextEntryKey() {
+    entrySeq += 1;
+    return 'entry-' + entrySeq;
+  }
 
   function remainingReanswers(source) {
     if (!source) return 0;
@@ -1847,13 +1851,14 @@
     return 'Answer again (' + Math.max(0, remaining) + ' left)';
   }
 
-  function reanswerButtonHtml(remaining) {
+  function reanswerButtonHtml(entry) {
+    var remaining = Math.max(0, Number(entry && entry.reanswersRemaining) || 0);
+    var attrs = 'class="btn ghost small" type="button" data-thread-action="reanswer" data-entry-key="' +
+      escapeHtml(entry.key) + '"';
     if (remaining > 0) {
-      return '<button class="btn ghost small" type="button" id="reanswer-answer">' +
-        escapeHtml(reanswerButtonLabel(remaining)) + '</button>';
+      return '<button ' + attrs + '>' + escapeHtml(reanswerButtonLabel(remaining)) + '</button>';
     }
-    return '<button class="btn ghost small" type="button" id="reanswer-answer" disabled' +
-      ' title="This question has already been answered again 5 times.">' +
+    return '<button ' + attrs + ' disabled title="This question has already been answered again 5 times.">' +
       escapeHtml(reanswerButtonLabel(0)) + '</button>';
   }
 
@@ -1864,17 +1869,47 @@
     }
   }
 
+  function isFollowUpMode() {
+    return Boolean(
+      tabPanels.qa && !tabPanels.qa.hidden &&
+      answerEl && !answerEl.hidden &&
+      currentThread && currentThread.entries && currentThread.entries.length
+    );
+  }
+
+  function syncHeroPlaceholder() {
+    if (!heroInput) return;
+    heroInput.placeholder = isFollowUpMode() ? 'Follow up ...' : 'Your questions ...';
+  }
+
+  function abortActiveAi() {
+    if (currentThread) {
+      currentThread.entries.forEach(function (entry) {
+        if (entry.busy) delete entry.busy;
+      });
+      if (currentThread.status && currentThread.status.kind === 'pending') currentThread.status = null;
+    }
+    if (!activeController) return;
+    var controller = activeController;
+    activeController = null;
+    controller.abort();
+  }
+
   function showQAAnswer() {
     if (!qaListView || !answerEl) return;
     qaListView.hidden = true;
     answerEl.hidden = false;
+    syncHeroPlaceholder();
     scrollToQAPanel();
   }
 
   function showQAList(scrollToPanel) {
     if (!qaListView || !answerEl) return;
+    abortActiveAi();
+    currentThread = null;
     answerEl.hidden = true;
     qaListView.hidden = false;
+    syncHeroPlaceholder();
     if (scrollToPanel) scrollToQAPanel();
   }
 
@@ -1893,8 +1928,6 @@
 
   var activeController = null;
   var askRun = 0;
-  var currentAnswerText = '';
-  var currentAnswerGuidelines = null;
   var guidelinesRun = 0;
 
   var SIGN_OFF = /^(best|kind|warm|warmest)?\s*(regards|wishes)\s*,?$/i;
@@ -1936,6 +1969,7 @@
     if (archiveButton && fallback) {
       archiveButton.addEventListener('click', function () {
         showAnswer({
+          id: fallback.id,
           question: fallback.question,
           text: fallback.answer,
           eyebrow: 'From the archive',
@@ -1953,243 +1987,608 @@
     }
   }
 
-  function showAnswer(opts) {
-    currentAnswerText = opts.text;
-    currentAnswerGuidelines = normalizeGuidelines(opts.guidelines);
-    if (!currentAnswerGuidelines && opts.id) currentAnswerGuidelines = cachedGuidelinesFor(opts.id);
-    guidelinesRun += 1;
-    currentAnswerId = opts.id || null;
-    currentAnswerLocalOnly = Boolean(opts.localOnly);
-    currentAnswerQuestion = opts.question || '';
-    currentAnswerMeta = opts.meta || '';
-    currentAnswerEyebrow = opts.eyebrow || 'Dr. Martin answers';
-    var canModify = Boolean(opts.canDelete && currentAnswerId);
-    currentAnswerCanDelete = canModify;
-    currentAnswerReanswersRemaining = canModify ? remainingReanswers(opts) : 0;
-    showQAAnswer();
-    answerBody.innerHTML =
-      answerHead(opts.question, opts.eyebrow || 'Dr. Martin answers') +
-      '<div class="answer-body">' + formatAnswer(opts.text) + '</div>' +
-      '<div class="answer-foot"><span>' + escapeHtml(opts.meta || '') + '</span>' +
-        '<div class="answer-foot-actions">' +
-          (canModify ? reanswerButtonHtml(currentAnswerReanswersRemaining) : '') +
-          (canModify ? '<button class="btn ghost small danger" type="button" id="delete-answer">Delete question</button>' : '') +
-          '<button class="btn ghost small" type="button" id="copy-answer">Copy answer</button>' +
-        '</div>' +
-      '</div>';
-
-    var copyButton = $('#copy-answer');
-    if (copyButton) {
-      copyButton.addEventListener('click', function () {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(currentAnswerText).then(function () {
-            toast('Answer copied.', 'success');
-          }, function () {
-            toast('Copying is not allowed in this browser.', 'error');
-          });
-        } else {
-          toast('Copying is not available in this browser.', 'error');
-        }
-      });
-    }
-
-    var reanswerButton = $('#reanswer-answer');
-    if (reanswerButton && !reanswerButton.disabled) {
-      reanswerButton.addEventListener('click', startReanswer);
-    }
-
-    var deleteButton = $('#delete-answer');
-    if (deleteButton) {
-      deleteButton.addEventListener('click', function () {
-        openDeleteConfirm(opts.id || currentAnswerId, opts.question, opts.localOnly);
-      });
-    }
+  function readLocalFollowUpMap() {
+    var map = readJSON(STORAGE.followups, {});
+    return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
   }
 
-  function ensureOwnerAnswerActions(answerId, questionText, localOnly, reanswersRemaining) {
-    if (!answerId || !answerBody) return;
-    currentAnswerId = answerId;
-    currentAnswerLocalOnly = Boolean(localOnly);
-    currentAnswerCanDelete = true;
-    currentAnswerReanswersRemaining = remainingReanswers({ reanswersRemaining: reanswersRemaining });
-    var actions = answerBody.querySelector('.answer-foot-actions');
-    if (!actions) return;
-    if (!actions.querySelector('#reanswer-answer')) {
-      var reanswerButton = document.createElement('button');
-      reanswerButton.type = 'button';
-      reanswerButton.id = 'reanswer-answer';
-      reanswerButton.className = 'btn ghost small';
-      reanswerButton.textContent = reanswerButtonLabel(currentAnswerReanswersRemaining);
-      if (currentAnswerReanswersRemaining <= 0) {
-        reanswerButton.disabled = true;
-        reanswerButton.title = 'This question has already been answered again 5 times.';
-      } else {
-        reanswerButton.addEventListener('click', startReanswer);
+  function writeLocalFollowUpMap(map) {
+    writeJSON(STORAGE.followups, map);
+  }
+
+  function localFollowUpsFor(threadId) {
+    if (!threadId) return [];
+    var list = readLocalFollowUpMap()[threadId];
+    return Array.isArray(list) ? list : [];
+  }
+
+  function storeLocalFollowUp(threadId, record) {
+    if (!threadId || !record) return;
+    var map = readLocalFollowUpMap();
+    var list = Array.isArray(map[threadId]) ? map[threadId] : [];
+    list.push(record);
+    map[threadId] = list;
+    writeLocalFollowUpMap(map);
+  }
+
+  function updateLocalFollowUp(threadId, id, record) {
+    if (!threadId || !id || !record) return;
+    var map = readLocalFollowUpMap();
+    var list = Array.isArray(map[threadId]) ? map[threadId] : [];
+    var changed = false;
+    list = list.map(function (item) {
+      if (item && item.id === id) {
+        changed = true;
+        return record;
       }
-      actions.insertBefore(reanswerButton, actions.firstChild);
-    }
-    if (!actions.querySelector('#delete-answer')) {
-      var button = document.createElement('button');
-      button.type = 'button';
-      button.id = 'delete-answer';
-      button.className = 'btn ghost small danger';
-      button.textContent = 'Delete question';
-      button.addEventListener('click', function () {
-        openDeleteConfirm(answerId, questionText, localOnly);
-      });
-      actions.insertBefore(button, actions.firstChild);
-    }
+      return item;
+    });
+    if (!changed) return;
+    map[threadId] = list;
+    writeLocalFollowUpMap(map);
   }
 
-  function reanswerSnapshot() {
+  function removeLocalFollowUp(threadId, id) {
+    if (!threadId || !id) return;
+    var map = readLocalFollowUpMap();
+    var list = Array.isArray(map[threadId]) ? map[threadId] : [];
+    var next = list.filter(function (item) {
+      return !item || item.id !== id;
+    });
+    if (next.length) map[threadId] = next;
+    else delete map[threadId];
+    writeLocalFollowUpMap(map);
+  }
+
+  function removeLocalFollowUpsForThread(threadId) {
+    if (!threadId) return;
+    var map = readLocalFollowUpMap();
+    if (!Object.prototype.hasOwnProperty.call(map, threadId)) return;
+    delete map[threadId];
+    writeLocalFollowUpMap(map);
+  }
+
+  function createRootEntry(opts) {
+    var id = opts.id || null;
+    var localOnly = Boolean(opts.localOnly);
+    var guidelines = normalizeGuidelines(opts.guidelines);
+    if (!guidelines && id) guidelines = cachedGuidelinesFor(id);
+    var canModify = Boolean(opts.canDelete && id);
     return {
-      question: currentAnswerQuestion,
-      text: currentAnswerText,
-      eyebrow: currentAnswerEyebrow,
-      meta: currentAnswerMeta,
-      id: currentAnswerId,
-      canDelete: currentAnswerCanDelete,
-      localOnly: currentAnswerLocalOnly,
-      guidelines: currentAnswerGuidelines,
-      reanswersRemaining: currentAnswerReanswersRemaining
+      key: nextEntryKey(),
+      id: id,
+      question: opts.question || '',
+      text: opts.text || '',
+      eyebrow: opts.eyebrow || 'Dr. Martin answers',
+      meta: opts.meta || '',
+      guidelines: guidelines,
+      canModify: canModify,
+      localOnly: localOnly,
+      reanswersRemaining: canModify ? remainingReanswers(opts) : 0,
+      isFollowUp: false
     };
   }
 
-  function restoreReanswerSnapshot(snapshot, reanswersRemaining) {
-    if (!snapshot || currentAnswerId !== snapshot.id || !answerEl || answerEl.hidden) return;
-    showAnswer({
-      question: snapshot.question,
-      text: snapshot.text,
-      eyebrow: snapshot.eyebrow,
-      meta: snapshot.meta,
-      id: snapshot.id,
-      canDelete: snapshot.canDelete,
-      localOnly: snapshot.localOnly,
-      guidelines: snapshot.guidelines,
-      reanswersRemaining: typeof reanswersRemaining === 'number'
-        ? reanswersRemaining
-        : snapshot.reanswersRemaining
+  function entryFromLocalFollowUp(record) {
+    return {
+      key: nextEntryKey(),
+      id: record.id || null,
+      question: record.question || '',
+      text: record.answer || '',
+      eyebrow: 'Your follow-up',
+      meta: 'Answered by Dr. Martin · ' + formatDate(record.at || new Date().toISOString()),
+      guidelines: normalizeGuidelines(record.guidelines),
+      canModify: true,
+      localOnly: true,
+      reanswersRemaining: remainingReanswers(record),
+      isFollowUp: true
+    };
+  }
+
+  function entryFromServerFollowUp(followUp) {
+    var guidelines = normalizeGuidelines(followUp.guidelines);
+    if (!guidelines) guidelines = cachedGuidelinesFor(followUp.id);
+    return {
+      key: nextEntryKey(),
+      id: followUp.id,
+      question: followUp.question || '',
+      text: followUp.answer || '',
+      eyebrow: followUp.mine ? 'Your follow-up' : 'Follow-up · ' + (followUp.author || 'reader'),
+      meta: 'Answered by Dr. Martin · ' + formatDate(followUp.createdAt),
+      guidelines: guidelines,
+      canModify: Boolean(followUp.mine),
+      localOnly: false,
+      reanswersRemaining: remainingReanswers(followUp),
+      isFollowUp: true
+    };
+  }
+
+  function currentEntryByKey(key) {
+    if (!currentThread || !key) return null;
+    return currentThread.entries.filter(function (entry) {
+      return entry.key === key;
+    })[0] || null;
+  }
+
+  function renderThreadEntry(entry) {
+    var classes = 'thread-entry ' + (entry.isFollowUp ? 'thread-followup' : 'thread-root') +
+      (entry.busy ? ' is-busy' : '');
+    var html = '<article class="' + classes + '" data-entry-key="' + escapeHtml(entry.key) + '">' +
+      answerHead(entry.question, entry.eyebrow || (entry.isFollowUp ? 'Your follow-up' : 'Dr. Martin answers'));
+    if (entry.busy) {
+      html +=
+        '<div class="typing" role="status">' +
+          '<span class="dot"></span><span class="dot"></span><span class="dot"></span>' +
+          '<span class="typing-text">' + escapeHtml(entry.busy.message || 'Dr. Martin is reading your question again…') + '</span>' +
+        '</div>' +
+        '<div class="answer-actions">' +
+          '<button class="btn ghost small" type="button" data-thread-action="cancel-reanswer" data-entry-key="' +
+            escapeHtml(entry.key) + '">Cancel</button>' +
+        '</div>';
+    } else {
+      html +=
+        '<div class="answer-body">' + formatAnswer(entry.text) + '</div>' +
+        '<div class="answer-foot"><span>' + escapeHtml(entry.meta || '') + '</span>' +
+          '<div class="answer-foot-actions">' +
+            (entry.canModify ? reanswerButtonHtml(entry) : '') +
+            (entry.canModify
+              ? '<button class="btn ghost small danger" type="button" data-thread-action="delete" data-entry-key="' +
+                  escapeHtml(entry.key) + '">' + (entry.isFollowUp ? 'Delete follow-up' : 'Delete question') + '</button>'
+              : '') +
+            '<button class="btn ghost small" type="button" data-thread-action="copy" data-entry-key="' +
+              escapeHtml(entry.key) + '">Copy answer</button>' +
+          '</div>' +
+        '</div>';
+    }
+    html += '</article>';
+    return html;
+  }
+
+  function renderThreadStatus(status) {
+    var head = answerHead(status.question || '', 'Your follow-up');
+    if (status.kind === 'pending') {
+      return (
+        '<article class="thread-entry thread-followup thread-status" data-status="pending">' +
+          head +
+          '<div class="typing" role="status">' +
+            '<span class="dot"></span><span class="dot"></span><span class="dot"></span>' +
+            '<span class="typing-text">' + escapeHtml(status.message || 'Dr. Martin is reading your follow-up…') + '</span>' +
+          '</div>' +
+          '<div class="answer-actions">' +
+            '<button class="btn ghost small" type="button" data-thread-action="cancel-followup">Cancel</button>' +
+          '</div>' +
+        '</article>'
+      );
+    }
+    if (status.kind === 'setup') {
+      return (
+        '<article class="thread-entry thread-followup thread-status" data-status="setup">' +
+          head +
+          '<div class="notice">' +
+            '<strong class="notice-title">No AI key configured yet</strong>' +
+            '<span>Add an API key in User settings to get an answer to this follow-up.</span>' +
+          '</div>' +
+          '<div class="answer-actions">' +
+            '<button class="btn primary small" type="button" data-thread-action="open-settings">Open user settings</button>' +
+            '<button class="btn ghost small" type="button" data-thread-action="retry-followup">Try again</button>' +
+          '</div>' +
+        '</article>'
+      );
+    }
+    if (status.kind === 'cancelled') {
+      return (
+        '<article class="thread-entry thread-followup thread-status" data-status="cancelled">' +
+          head +
+          '<div class="notice"><strong>Request cancelled.</strong> Ask again whenever you are ready.</div>' +
+          '<div class="answer-actions">' +
+            '<button class="btn ghost small" type="button" data-thread-action="retry-followup">Try again</button>' +
+          '</div>' +
+        '</article>'
+      );
+    }
+    var info = ai.describeError(status.error);
+    return (
+      '<article class="thread-entry thread-followup thread-status" data-status="error">' +
+        head +
+        '<div class="notice error">' +
+          '<strong class="notice-title">' + escapeHtml(info.title) + '</strong>' +
+          '<span>' + escapeHtml(info.message) + '</span>' +
+        '</div>' +
+        '<div class="answer-actions">' +
+          (info.showSettings
+            ? '<button class="btn primary small" type="button" data-thread-action="open-settings">Open user settings</button>'
+            : '') +
+          '<button class="btn ghost small" type="button" data-thread-action="retry-followup">Try again</button>' +
+        '</div>' +
+      '</article>'
+    );
+  }
+
+  function renderThread() {
+    if (!answerBody || !currentThread || !currentThread.entries.length) return;
+    var entries = currentThread.entries;
+    var html = '<div class="qa-thread">' + renderThreadEntry(entries[0]);
+    var rest = entries.slice(1);
+    if (rest.length || currentThread.status) {
+      html += '<div class="thread-followups">';
+      rest.forEach(function (entry) {
+        html += renderThreadEntry(entry);
+      });
+      if (currentThread.status) html += renderThreadStatus(currentThread.status);
+      html += '</div>';
+    }
+    html += '</div>';
+    answerBody.innerHTML = html;
+    bindThreadActions();
+  }
+
+  function copyEntryAnswer(entry) {
+    if (!entry) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(entry.text).then(function () {
+        toast('Answer copied.', 'success');
+      }, function () {
+        toast('Copying is not allowed in this browser.', 'error');
+      });
+    } else {
+      toast('Copying is not available in this browser.', 'error');
+    }
+  }
+
+  function bindThreadActions() {
+    if (!answerBody) return;
+    $$('[data-thread-action]', answerBody).forEach(function (button) {
+      button.addEventListener('click', function () {
+        var action = button.getAttribute('data-thread-action');
+        var key = button.getAttribute('data-entry-key');
+        var entry = key ? currentEntryByKey(key) : null;
+        if (action === 'copy') {
+          copyEntryAnswer(entry);
+          return;
+        }
+        if (action === 'delete') {
+          if (entry) openDeleteConfirm(entry);
+          return;
+        }
+        if (action === 'reanswer') {
+          if (entry) startReanswer(entry);
+          return;
+        }
+        if (action === 'cancel-reanswer') {
+          if (activeController) activeController.abort();
+          return;
+        }
+        if (action === 'cancel-followup') {
+          if (activeController) {
+            activeController.abort();
+            return;
+          }
+          if (currentThread && currentThread.status && currentThread.status.kind === 'pending') {
+            var pendingQuestion = currentThread.status.question;
+            askRun += 1;
+            currentThread.status = { kind: 'cancelled', question: pendingQuestion };
+            renderThread();
+          }
+          return;
+        }
+        if (action === 'retry-followup') {
+          var question = currentThread && currentThread.status ? currentThread.status.question : '';
+          if (question) askFollowUp(question);
+          return;
+        }
+        if (action === 'open-settings') openSettings('ai');
+      });
     });
   }
 
-  function saveReansweredAnswer(snapshot, result) {
-    var guidelines = normalizeGuidelines(result.guidelines);
+  function mergeServerFollowUps(thread, list) {
+    if (!thread || !thread.entries.length) return;
+    var root = thread.entries[0];
+    var existing = thread.entries.slice(1);
+    var existingById = {};
+    var localEntries = [];
+    existing.forEach(function (entry) {
+      if (entry.id && !entry.localOnly) existingById[entry.id] = entry;
+      else localEntries.push(entry);
+    });
+    var seen = {};
+    var merged = (list || []).map(function (followUp) {
+      if (!followUp || !followUp.id) return null;
+      seen[followUp.id] = true;
+      var existingEntry = existingById[followUp.id];
+      if (!existingEntry) return entryFromServerFollowUp(followUp);
+      existingEntry.question = followUp.question || existingEntry.question;
+      existingEntry.text = followUp.answer || existingEntry.text;
+      var serverGuidelines = normalizeGuidelines(followUp.guidelines);
+      if (serverGuidelines) existingEntry.guidelines = serverGuidelines;
+      existingEntry.canModify = Boolean(followUp.mine);
+      existingEntry.reanswersRemaining = remainingReanswers(followUp);
+      existingEntry.eyebrow = followUp.mine ? 'Your follow-up' : 'Follow-up · ' + (followUp.author || 'reader');
+      existingEntry.meta = 'Answered by Dr. Martin · ' + formatDate(followUp.createdAt);
+      existingEntry.localOnly = false;
+      return existingEntry;
+    }).filter(Boolean);
+    Object.keys(existingById).forEach(function (id) {
+      if (!seen[id]) merged.push(existingById[id]);
+    });
+    localEntries.forEach(function (entry) {
+      if (merged.indexOf(entry) < 0) merged.push(entry);
+    });
+    thread.entries = [root].concat(merged);
+  }
 
-    if (snapshot.localOnly || String(snapshot.id).indexOf('h-') === 0) {
-      var updatedEntry = null;
-      history = history.map(function (entry) {
-        if (entry.id !== snapshot.id) return entry;
-        entry.answer = result.text;
-        entry.guidelines = guidelines;
-        entry.reanswers = (Number(entry.reanswers) || 0) + 1;
-        updatedEntry = entry;
-        return entry;
+  function loadThreadFollowUps(thread) {
+    if (!thread || !thread.serverBacked || !thread.rootId) return;
+    if (!ADM.auth || typeof ADM.auth.listFollowUps !== 'function') return;
+    thread.loadRun += 1;
+    var run = thread.loadRun;
+    ADM.auth.listFollowUps(thread.rootId).then(function (list) {
+      if (currentThread !== thread || run !== thread.loadRun) return;
+      mergeServerFollowUps(thread, list);
+      renderThread();
+    }).catch(function () {
+      /* keep the root visible even if the follow-ups cannot be loaded yet */
+    });
+  }
+
+  function showAnswer(opts) {
+    abortActiveAi();
+    var root = createRootEntry(opts || {});
+    var thread = {
+      rootId: root.id,
+      serverBacked: Boolean(root.id && !root.localOnly),
+      entries: [root],
+      status: null,
+      loadRun: 0,
+      rootReadyPromise: null
+    };
+    if (root.id) {
+      localFollowUpsFor(root.id).forEach(function (record) {
+        thread.entries.push(entryFromLocalFollowUp(record));
       });
-      if (!updatedEntry) {
-        renderQAList();
-        renderHome();
-        if (currentAnswerId === snapshot.id) {
-          showQAList(false);
-          toast('That question is no longer saved on this device.', 'error');
+    }
+    currentThread = thread;
+    guidelinesRun += 1;
+    showQAAnswer();
+    renderThread();
+    if (thread.serverBacked) loadThreadFollowUps(thread);
+  }
+
+  function buildThreadContext(beforeKey) {
+    if (!currentThread || !currentThread.entries) return '';
+    var parts = [];
+    for (var i = 0; i < currentThread.entries.length; i += 1) {
+      var entry = currentThread.entries[i];
+      if (beforeKey && entry.key === beforeKey) break;
+      if (!entry.text) continue;
+      parts.push('Question: ' + entry.question + '\nDr. Martin\'s answer: ' + entry.text);
+    }
+    var context = parts.join('\n\n');
+    if (context.length > 12000) context = context.slice(context.length - 12000);
+    return context;
+  }
+
+  function applySavedRoot(thread, saved) {
+    if (!thread || !thread.entries.length || !saved || !saved.answer) return;
+    var root = thread.entries[0];
+    var answer = saved.answer;
+    root.id = answer.id || root.id;
+    root.localOnly = Boolean(saved.localOnly || String(root.id).indexOf('h-') === 0);
+    root.canModify = Boolean(root.id);
+    root.reanswersRemaining = root.canModify ? remainingReanswers(answer) : 0;
+    var savedGuidelines = normalizeGuidelines(answer.guidelines);
+    if (savedGuidelines) root.guidelines = savedGuidelines;
+    if (root.localOnly && answer.createdAt) {
+      root.meta = 'Saved on this device · ' + formatDate(answer.createdAt);
+    }
+    thread.rootId = root.id;
+    thread.serverBacked = Boolean(root.id && !root.localOnly);
+    if (currentThread === thread) {
+      renderThread();
+      syncHeroPlaceholder();
+    }
+    if (!savedGuidelines && root.guidelines && root.id) {
+      persistGeneratedGuidelines(root.id, root.localOnly, root.guidelines).then(function (stored) {
+        if (!stored) return;
+        root.guidelines = stored;
+        if (currentThread === thread) renderThread();
+      });
+    }
+  }
+
+  function removeEntryFromThread(thread, entry) {
+    if (!thread || !entry) return;
+    thread.entries = thread.entries.filter(function (item) {
+      return item.key !== entry.key;
+    });
+  }
+
+  function saveLocalFollowUpEntry(thread, entry) {
+    entry.localOnly = true;
+    entry.canModify = true;
+    entry.reanswersRemaining = MAX_REANSWERS;
+    entry.id = 'hf-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    var at = new Date().toISOString();
+    entry.meta = 'Answered by Dr. Martin · ' + formatDate(at);
+    if (thread.rootId) {
+      storeLocalFollowUp(thread.rootId, {
+        id: entry.id,
+        question: entry.question,
+        answer: entry.text,
+        guidelines: entry.guidelines,
+        reanswers: 0,
+        at: at
+      });
+    }
+    if (currentThread === thread) renderThread();
+  }
+
+  function persistFollowUp(thread, entry, result) {
+    var guidelines = normalizeGuidelines(result.guidelines);
+    var user = ADM.auth.getUser();
+    var canShare = Boolean(
+      user && thread.serverBacked && thread.rootId &&
+      String(thread.rootId).indexOf('h-') !== 0
+    );
+    if (canShare) {
+      ADM.auth.saveFollowUp(thread.rootId, entry.question, result.text, guidelines).then(function (saved) {
+        var followUp = saved && saved.followUp ? saved.followUp : null;
+        if (!followUp) throw new Error('The server did not return the follow-up.');
+        entry.id = followUp.id;
+        entry.localOnly = false;
+        entry.canModify = Boolean(followUp.mine);
+        entry.reanswersRemaining = remainingReanswers(followUp);
+        var storedGuidelines = normalizeGuidelines(followUp.guidelines);
+        if (storedGuidelines) entry.guidelines = storedGuidelines;
+        entry.meta = 'Answered by Dr. Martin · ' + formatDate(followUp.createdAt);
+        entry.eyebrow = followUp.mine ? 'Your follow-up' : 'Follow-up · ' + (followUp.author || 'reader');
+        if (currentThread === thread) renderThread();
+        if (!storedGuidelines && entry.guidelines) {
+          persistGeneratedGuidelines(entry.id, false, entry.guidelines).then(function (stored) {
+            if (!stored) return;
+            entry.guidelines = stored;
+            if (currentThread === thread) renderThread();
+          });
         }
-        return;
-      }
-      writeJSON(STORAGE.history, history);
-      uncacheGuidelinesFor(snapshot.id);
-      renderQAList();
-      renderHome();
-      var remainingLocal = Math.max(0, MAX_REANSWERS - (Number(updatedEntry.reanswers) || 0));
-      if (currentAnswerId === snapshot.id && answerEl && !answerEl.hidden) {
-        showAnswer({
-          question: snapshot.question,
-          text: updatedEntry.answer,
-          eyebrow: snapshot.eyebrow,
-          meta: snapshot.meta,
-          id: snapshot.id,
-          canDelete: true,
-          localOnly: true,
-          guidelines: updatedEntry.guidelines,
-          reanswersRemaining: remainingLocal
-        });
-      }
-      toast('Answer updated — ' + remainingLocal + ' left.', 'success');
+      }).catch(function () {
+        saveLocalFollowUpEntry(thread, entry);
+        toast('That follow-up could not be saved to the shared list. Check the connection to the server.', 'error');
+      });
       return;
     }
 
-    ADM.auth.reanswerAnswer(snapshot.id, result.text, guidelines).then(function (saved) {
-      var answer = saved && saved.answer ? saved.answer : null;
-      if (!answer) throw new Error('The server did not return the updated answer.');
-      feed.items.forEach(function (entry) {
-        if (entry.id !== snapshot.id) return;
-        entry.answer = answer.answer;
-        entry.guidelines = answer.guidelines;
-        entry.reanswerCount = answer.reanswerCount;
-        entry.reanswersRemaining = answer.reanswersRemaining;
-      });
-      uncacheGuidelinesFor(snapshot.id);
-      cacheFeedGuidelines(snapshot.id, answer.guidelines);
+    saveLocalFollowUpEntry(thread, entry);
+  }
+
+  function updateLocalReansweredEntry(thread, entry, result) {
+    var guidelines = normalizeGuidelines(result.guidelines);
+    entry.text = result.text;
+    entry.guidelines = guidelines;
+    entry.reanswersRemaining = Math.max(0, (Number(entry.reanswersRemaining) || 0) - 1);
+    delete entry.busy;
+    var used = MAX_REANSWERS - entry.reanswersRemaining;
+
+    if (entry.isFollowUp) {
+      var threadId = thread.rootId;
+      if (threadId && entry.id) {
+        var records = localFollowUpsFor(threadId);
+        var record = records.filter(function (item) {
+          return item.id === entry.id;
+        })[0] || null;
+        if (record) {
+          record.answer = result.text;
+          record.guidelines = guidelines;
+          record.reanswers = Math.max(Number(record.reanswers) || 0, used);
+          updateLocalFollowUp(threadId, entry.id, record);
+        }
+      }
+      uncacheGuidelinesFor(entry.id);
+      return true;
+    }
+
+    var updated = null;
+    history = history.map(function (item) {
+      if (item.id !== entry.id) return item;
+      item.answer = result.text;
+      item.guidelines = guidelines;
+      item.reanswers = Math.max(Number(item.reanswers) || 0, used);
+      updated = item;
+      return item;
+    });
+    if (!updated) {
       renderQAList();
       renderHome();
-      var remaining = remainingReanswers(answer);
-      if (currentAnswerId === snapshot.id && answerEl && !answerEl.hidden) {
-        showAnswer({
-          question: snapshot.question,
-          text: answer.answer,
-          eyebrow: snapshot.eyebrow,
-          meta: snapshot.meta,
-          id: snapshot.id,
-          canDelete: true,
-          guidelines: answer.guidelines,
-          reanswersRemaining: remaining
-        });
+      if (currentThread === thread) {
+        showQAList(false);
+        toast('That question is no longer saved on this device.', 'error');
       }
-      toast('Answer updated — ' + remaining + ' left.', 'success');
+      return false;
+    }
+    writeJSON(STORAGE.history, history);
+    uncacheGuidelinesFor(entry.id);
+    renderQAList();
+    renderHome();
+    return true;
+  }
+
+  function saveReansweredEntry(thread, entry, result) {
+    var guidelines = normalizeGuidelines(result.guidelines);
+    if (entry.localOnly || String(entry.id).indexOf('h-') === 0 || String(entry.id).indexOf('hf-') === 0) {
+      var updatedLocal = updateLocalReansweredEntry(thread, entry, result);
+      if (!updatedLocal) return;
+      if (currentThread === thread) renderThread();
+      toast('Answer updated — ' + entry.reanswersRemaining + ' left.', 'success');
+      return;
+    }
+
+    ADM.auth.reanswerAnswer(entry.id, result.text, guidelines).then(function (saved) {
+      var answer = saved && saved.answer ? saved.answer : null;
+      if (!answer) throw new Error('The server did not return the updated answer.');
+      entry.text = answer.answer;
+      entry.guidelines = normalizeGuidelines(answer.guidelines);
+      entry.reanswersRemaining = remainingReanswers(answer);
+      delete entry.busy;
+      uncacheGuidelinesFor(entry.id);
+      feed.items.forEach(function (item) {
+        if (item.id !== entry.id) return;
+        item.answer = answer.answer;
+        item.guidelines = answer.guidelines;
+        item.reanswerCount = answer.reanswerCount;
+        item.reanswersRemaining = answer.reanswersRemaining;
+      });
+      cacheFeedGuidelines(entry.id, answer.guidelines);
+      renderQAList();
+      renderHome();
+      if (currentThread === thread) renderThread();
+      toast('Answer updated — ' + entry.reanswersRemaining + ' left.', 'success');
     }).catch(function (err) {
+      delete entry.busy;
       if (err && err.code === 'answer_not_found') {
-        feed.items = feed.items.filter(function (entry) {
-          return entry.id !== snapshot.id;
+        if (entry.isFollowUp) {
+          removeEntryFromThread(thread, entry);
+          if (currentThread === thread) renderThread();
+          toast('That follow-up no longer exists.', 'error');
+          return;
+        }
+        feed.items = feed.items.filter(function (item) {
+          return item.id !== entry.id;
         });
         feed.total = Math.max(0, feed.total - 1);
+        uncacheGuidelinesFor(entry.id);
         renderQAList();
         renderHome();
-        if (currentAnswerId === snapshot.id) {
-          showQAList(false);
-          toast('That question no longer exists.', 'error');
-        }
+        if (currentThread === thread) showQAList(false);
+        toast('That question no longer exists.', 'error');
         return;
       }
       if (err && err.code === 'reanswer_limit_reached') {
-        restoreReanswerSnapshot(snapshot, 0);
+        entry.reanswersRemaining = 0;
+        if (currentThread === thread) renderThread();
         toast(err.message || 'This question has already been answered again 5 times.', 'error');
         return;
       }
+      if (currentThread === thread) renderThread();
       if (err && err.code === 'invalid_session') {
-        restoreReanswerSnapshot(snapshot);
         toast('Your session expired — log in again to retry this question.', 'error');
         return;
       }
-      restoreReanswerSnapshot(snapshot);
       toast((err && err.message) || 'Could not answer the question again. Try again.', 'error');
     });
   }
 
-  function startReanswer() {
-    if (!currentAnswerId || !currentAnswerCanDelete) return;
-    if (currentAnswerReanswersRemaining <= 0) {
+  function startReanswer(entry) {
+    if (!entry || !entry.id || !entry.canModify || entry.busy) return;
+    if (entry.reanswersRemaining <= 0) {
       toast('This question has already been answered again 5 times.', 'error');
       return;
     }
-    var snapshot = reanswerSnapshot();
-    if (!snapshot.localOnly && !ADM.auth.getUser()) {
+    if (!entry.localOnly && !ADM.auth.getUser()) {
       promptLogin('Log in again to retry this question.');
       return;
     }
-
-    if (activeController) {
-      var previous = activeController;
-      activeController = null;
-      previous.abort();
-    }
+    var thread = currentThread;
+    if (!thread) return;
+    abortActiveAi();
     var run = ++askRun;
     ai.whenReady().then(function (settings) {
       if (run !== askRun) return;
@@ -2198,9 +2597,9 @@
         openSettings('ai');
         return;
       }
-      if (currentAnswerId !== snapshot.id || !answerEl || answerEl.hidden) return;
-
-      showPending(snapshot.question, 'Dr. Martin is reading your question again…');
+      if (currentThread !== thread || !currentEntryByKey(entry.key)) return;
+      entry.busy = { message: 'Dr. Martin is reading your question again…' };
+      renderThread();
       var controller = new AbortController();
       activeController = controller;
       var timedOut = false;
@@ -2208,23 +2607,24 @@
         timedOut = true;
         controller.abort();
       }, 45000);
-
       var account = ADM.auth.getUser();
-      ai.ask(snapshot.question, {
+      ai.ask(entry.question, {
         settings: settings,
         signal: controller.signal,
-        readerName: account ? account.username : ''
+        readerName: account ? account.username : '',
+        context: entry.isFollowUp ? buildThreadContext(entry.key) : ''
       }).then(function (result) {
         clearTimeout(timer);
         if (activeController !== controller) return;
         activeController = null;
-        saveReansweredAnswer(snapshot, result);
+        saveReansweredEntry(thread, entry, result);
       }).catch(function (err) {
         clearTimeout(timer);
         if (activeController !== controller) return;
         activeController = null;
+        delete entry.busy;
+        if (currentThread === thread) renderThread();
         if (err && err.name === 'AbortError') {
-          restoreReanswerSnapshot(snapshot);
           if (timedOut) {
             var timeoutInfo = ai.describeError({ code: 'timeout' });
             toast(timeoutInfo.message, 'error');
@@ -2234,12 +2634,102 @@
           return;
         }
         var info = ai.describeError(err);
-        restoreReanswerSnapshot(snapshot);
         toast(info.message || 'Could not answer the question again.', 'error');
       });
     }).catch(function () {
-      restoreReanswerSnapshot(snapshot);
+      delete entry.busy;
+      if (currentThread === thread) renderThread();
       toast('Could not answer the question again. Try again.', 'error');
+    });
+  }
+
+  function askFollowUp(rawQuestion) {
+    var question = String(rawQuestion || '').trim();
+    if (!question) {
+      toast('Type a follow-up question first.', 'error');
+      heroInput.focus();
+      return;
+    }
+    var thread = currentThread;
+    if (!thread || !thread.entries || !thread.entries.length) {
+      askQuestion(question);
+      return;
+    }
+    abortActiveAi();
+    var run = ++askRun;
+    thread.status = { kind: 'pending', question: question, message: 'Dr. Martin is reading your follow-up…' };
+    renderThread();
+    syncHeroPlaceholder();
+    var ready = thread.rootReadyPromise ? Promise.resolve(thread.rootReadyPromise) : Promise.resolve();
+    ready.then(function () {
+      if (run !== askRun || currentThread !== thread) return;
+      return ai.whenReady().then(function (settings) {
+        if (run !== askRun || currentThread !== thread) return;
+        if (!ai.isConfigured(settings)) {
+          thread.status = { kind: 'setup', question: question };
+          renderThread();
+          return;
+        }
+        if (!thread.status || thread.status.kind !== 'pending') {
+          thread.status = { kind: 'pending', question: question, message: 'Dr. Martin is reading your follow-up…' };
+        }
+        renderThread();
+        var controller = new AbortController();
+        activeController = controller;
+        var timedOut = false;
+        var timer = setTimeout(function () {
+          timedOut = true;
+          controller.abort();
+        }, 45000);
+        var account = ADM.auth.getUser();
+        ai.ask(question, {
+          settings: settings,
+          signal: controller.signal,
+          readerName: account ? account.username : '',
+          context: buildThreadContext(null)
+        }).then(function (result) {
+          clearTimeout(timer);
+          if (activeController !== controller) return;
+          activeController = null;
+          if (currentThread !== thread) return;
+          thread.status = null;
+          var entry = {
+            key: nextEntryKey(),
+            id: null,
+            question: question,
+            text: result.text,
+            eyebrow: 'Your follow-up',
+            meta: 'Answered by Dr. Martin',
+            guidelines: normalizeGuidelines(result.guidelines),
+            canModify: false,
+            localOnly: true,
+            reanswersRemaining: 0,
+            isFollowUp: true
+          };
+          thread.entries.push(entry);
+          renderThread();
+          persistFollowUp(thread, entry, result);
+        }).catch(function (err) {
+          clearTimeout(timer);
+          if (activeController !== controller) return;
+          activeController = null;
+          if (currentThread !== thread) return;
+          if (err && err.name === 'AbortError') {
+            if (timedOut) {
+              thread.status = { kind: 'error', question: question, error: { code: 'timeout' } };
+            } else {
+              thread.status = { kind: 'cancelled', question: question };
+            }
+          } else {
+            thread.status = { kind: 'error', question: question, error: err };
+          }
+          renderThread();
+        });
+      });
+    }).catch(function () {
+      if (run !== askRun || currentThread !== thread) return;
+      thread.status = { kind: 'error', question: question, error: null };
+      renderThread();
     });
   }
 
@@ -2255,6 +2745,20 @@
       }
     });
     if (found) writeJSON(STORAGE.history, history);
+
+    var map = readLocalFollowUpMap();
+    var mapChanged = false;
+    Object.keys(map).forEach(function (threadId) {
+      var list = map[threadId];
+      if (!Array.isArray(list)) return;
+      list.forEach(function (record) {
+        if (!record || record.id !== id) return;
+        record.guidelines = normalized;
+        found = true;
+        mapChanged = true;
+      });
+    });
+    if (mapChanged) writeLocalFollowUpMap(map);
     return found ? normalized : null;
   }
 
@@ -2268,16 +2772,25 @@
     }
   }
 
+  function cacheThreadGuidelines(id, guidelines) {
+    if (!id || !currentThread) return;
+    var normalized = normalizeGuidelines(guidelines);
+    currentThread.entries.forEach(function (entry) {
+      if (entry.id === id && normalized) entry.guidelines = normalized;
+    });
+  }
+
   function persistGeneratedGuidelines(id, localOnly, guidelines) {
     var normalized = normalizeGuidelines(guidelines);
     if (!normalized) return Promise.resolve(null);
 
-    if (localOnly || (id && String(id).indexOf('h-') === 0)) {
+    if (localOnly || (id && (String(id).indexOf('h-') === 0 || String(id).indexOf('hf-') === 0))) {
       return Promise.resolve(saveHistoryGuidelines(id, normalized) || normalized);
     }
     if (!id) return Promise.resolve(normalized);
 
     if (!ADM.auth.getUser()) {
+      cacheThreadGuidelines(id, normalized);
       return Promise.resolve(cacheGuidelinesFor(id, normalized));
     }
 
@@ -2285,27 +2798,41 @@
       var stored = saved && saved.answer ? normalizeGuidelines(saved.answer.guidelines) : null;
       if (!stored) stored = normalized;
       cacheFeedGuidelines(id, stored);
+      cacheThreadGuidelines(id, stored);
       uncacheGuidelinesFor(id);
       return stored;
     }).catch(function () {
       cacheGuidelinesFor(id, normalized);
+      cacheThreadGuidelines(id, normalized);
       toast('Guidelines were generated but could not be saved to the shared answer.', 'error');
       return normalized;
     });
   }
 
-  function openGuidelinesModal() {
-    if (currentAnswerGuidelines || !currentAnswerQuestion || !currentAnswerText) {
-      renderGuidelines(currentAnswerGuidelines);
+  function openGuidelinesModal(entryKey) {
+    if (!currentThread) {
+      renderGuidelines(null);
+      openModal(guidelinesModal);
+      return;
+    }
+    var entry = entryKey ? currentEntryByKey(entryKey) : currentThread.entries[0];
+    if (!entry) {
+      renderGuidelines(null);
+      openModal(guidelinesModal);
+      return;
+    }
+    if (entry.guidelines || !entry.question || !entry.text) {
+      renderGuidelines(entry.guidelines);
       openModal(guidelinesModal);
       return;
     }
 
     var run = ++guidelinesRun;
-    var question = currentAnswerQuestion;
-    var answer = currentAnswerText;
-    var targetId = currentAnswerId;
-    var targetLocalOnly = currentAnswerLocalOnly;
+    var question = entry.question;
+    var answer = entry.text;
+    var targetId = entry.id;
+    var targetLocalOnly = entry.localOnly;
+    var context = entry.isFollowUp ? buildThreadContext(entry.key) : '';
     showGuidelinesLoading();
     openModal(guidelinesModal);
 
@@ -2315,18 +2842,18 @@
         renderGuidelines(null);
         return;
       }
-      return ADM.ai.generateGuidelines(question, answer, { settings: settings }).then(function (generated) {
+      return ADM.ai.generateGuidelines(question, answer, { settings: settings, context: context }).then(function (generated) {
         if (!generated) {
           if (run === guidelinesRun) renderGuidelines(null);
           return;
         }
         if (run === guidelinesRun) {
-          currentAnswerGuidelines = generated;
+          entry.guidelines = generated;
           renderGuidelines(generated);
         }
         return persistGeneratedGuidelines(targetId, targetLocalOnly, generated).then(function (stored) {
           if (!stored || run !== guidelinesRun) return;
-          currentAnswerGuidelines = stored;
+          entry.guidelines = stored;
           renderGuidelines(stored);
         });
       }).catch(function () {
@@ -2339,21 +2866,35 @@
     });
   }
 
-  function openDeleteConfirm(answerId, questionText, localOnly) {
-    if (!deleteModal || !answerId) return;
-    pendingDelete = { id: answerId, local: Boolean(localOnly) };
+  function openDeleteConfirm(entry) {
+    if (!deleteModal || !entry || !entry.id) return;
+    var isFollowUp = Boolean(entry.isFollowUp);
+    pendingDelete = {
+      id: entry.id,
+      local: Boolean(entry.localOnly),
+      isFollowUp: isFollowUp,
+      entryKey: entry.key,
+      threadId: currentThread ? currentThread.rootId : null,
+      label: isFollowUp ? 'Delete follow-up' : 'Delete question'
+    };
     if (deleteLead) {
-      deleteLead.textContent = pendingDelete.local
-        ? 'This removes the question and its answer from this browser. This cannot be undone.'
-        : 'This removes the question and its answer from the shared Q&A for everyone. This cannot be undone.';
+      if (pendingDelete.local) {
+        deleteLead.textContent = isFollowUp
+          ? 'This removes the follow-up and its answer from this browser. This cannot be undone.'
+          : 'This removes the question and its answer from this browser. This cannot be undone.';
+      } else {
+        deleteLead.textContent = isFollowUp
+          ? 'This removes the follow-up and its answer from the shared Q&A for everyone. This cannot be undone.'
+          : 'This removes the question, its answer, and its follow-ups from the shared Q&A for everyone. This cannot be undone.';
+      }
     }
     if (deleteTarget) {
-      deleteTarget.innerHTML = questionText ? formatQuestion(questionText) : '';
-      deleteTarget.hidden = !questionText;
+      deleteTarget.innerHTML = entry.question ? formatQuestion(entry.question) : '';
+      deleteTarget.hidden = !entry.question;
     }
     if (confirmDeleteButton) {
       confirmDeleteButton.disabled = false;
-      confirmDeleteButton.textContent = 'Delete question';
+      confirmDeleteButton.textContent = pendingDelete.label;
     }
     openModal(deleteModal);
   }
@@ -2361,16 +2902,44 @@
   if (confirmDeleteButton) {
     confirmDeleteButton.addEventListener('click', function () {
       if (!pendingDelete) return;
-      var id = pendingDelete.id;
+      var info = pendingDelete;
+      var id = info.id;
+      var label = info.label || 'Delete question';
 
-      if (pendingDelete.local) {
+      function removeFollowUpEntry() {
+        if (!currentThread) return;
+        var hadEntry = currentThread.entries.some(function (entry) {
+          return entry.key === info.entryKey;
+        });
+        if (!hadEntry) return;
+        currentThread.entries = currentThread.entries.filter(function (entry) {
+          return entry.key !== info.entryKey;
+        });
+        renderThread();
+      }
+
+      function removeRootFromFeed() {
+        feed.items = feed.items.filter(function (entry) {
+          return entry.id !== id;
+        });
+        feed.total = Math.max(0, feed.total - 1);
+      }
+
+      if (info.local) {
         pendingDelete = null;
         closeModal(deleteModal);
+        uncacheGuidelinesFor(id);
+        if (info.isFollowUp) {
+          if (info.threadId) removeLocalFollowUp(info.threadId, id);
+          removeFollowUpEntry();
+          toast('Follow-up deleted.', 'success');
+          return;
+        }
         history = history.filter(function (entry) {
           return entry.id !== id;
         });
         writeJSON(STORAGE.history, history);
-        uncacheGuidelinesFor(id);
+        removeLocalFollowUpsForThread(id);
         renderQAList();
         renderHome();
         showQAList(false);
@@ -2384,11 +2953,14 @@
       ADM.auth.deleteAnswer(id).then(function () {
         pendingDelete = null;
         closeModal(deleteModal);
-        feed.items = feed.items.filter(function (entry) {
-          return entry.id !== id;
-        });
-        feed.total = Math.max(0, feed.total - 1);
         uncacheGuidelinesFor(id);
+        if (info.isFollowUp) {
+          removeFollowUpEntry();
+          toast('Follow-up deleted.', 'success');
+          return;
+        }
+        removeRootFromFeed();
+        removeLocalFollowUpsForThread(id);
         renderQAList();
         renderHome();
         showQAList(false);
@@ -2399,10 +2971,14 @@
         if (err && err.code === 'answer_not_found') {
           pendingDelete = null;
           closeModal(deleteModal);
-          feed.items = feed.items.filter(function (entry) {
-            return entry.id !== id;
-          });
-          feed.total = Math.max(0, feed.total - 1);
+          uncacheGuidelinesFor(id);
+          if (info.isFollowUp) {
+            removeFollowUpEntry();
+            toast('That follow-up no longer exists.', 'error');
+            return;
+          }
+          removeRootFromFeed();
+          removeLocalFollowUpsForThread(id);
           renderQAList();
           renderHome();
           showQAList(false);
@@ -2410,7 +2986,7 @@
           return;
         }
         confirmDeleteButton.disabled = false;
-        confirmDeleteButton.textContent = 'Delete question';
+        confirmDeleteButton.textContent = label;
         if (err && err.code === 'invalid_session') {
           toast('Please log in again to delete this question.', 'error');
           return;
@@ -2421,6 +2997,8 @@
   }
 
   function showPending(question, message) {
+    currentThread = null;
+    guidelinesRun += 1;
     showQAAnswer();
     answerBody.innerHTML =
       answerHead(question, 'Your question') +
@@ -2439,6 +3017,8 @@
   }
 
   function showSetup(question, fallback) {
+    currentThread = null;
+    guidelinesRun += 1;
     showQAAnswer();
     answerBody.innerHTML =
       answerHead(question, 'Your question') +
@@ -2455,6 +3035,8 @@
 
   function showError(question, err, fallback) {
     var info = ai.describeError(err);
+    currentThread = null;
+    guidelinesRun += 1;
     showQAAnswer();
     answerBody.innerHTML =
       answerHead(question, 'Your question') +
@@ -2664,6 +3246,7 @@
       text: seed.answer,
       eyebrow: 'From the archive',
       meta: 'Archived answer · ' + (seed.author || 'reader'),
+      id: seed.id,
       guidelines: seed.guidelines
     };
   }
@@ -2866,6 +3449,7 @@
         text: seed.answer,
         eyebrow: 'From the archive',
         meta: 'Archived answer · ' + (seed.author || 'reader'),
+        id: seed.id,
         guidelines: seed.guidelines
       });
     });
@@ -2964,6 +3548,7 @@
           text: seed.answer,
           eyebrow: 'From the archive',
           meta: 'Archived answer · ' + (seed.author || 'reader'),
+          id: seed.id,
           guidelines: seed.guidelines
         }
       };
@@ -3018,11 +3603,9 @@
       return;
     }
 
-    if (activeController) {
-      var previous = activeController;
-      activeController = null;
-      previous.abort();
-    }
+    abortActiveAi();
+    currentThread = null;
+    syncHeroPlaceholder();
 
     var run = ++askRun;
     ai.whenReady().then(function (settings) {
@@ -3050,6 +3633,7 @@
             text: fallback.answer,
             eyebrow: 'From the archive',
             meta: 'Archived answer · ' + (fallback.author || 'reader') + ' — add an API key for new questions',
+            id: fallback.id,
             guidelines: fallback.guidelines
           });
         } else {
@@ -3086,34 +3670,21 @@
             meta: 'Answered by Dr. Martin',
             guidelines: result.guidelines
           });
-
-          recordAnswer(question, result.text, result.guidelines).then(function (saved) {
-            if (run !== askRun || !saved) return;
-            if (saved.duplicate && saved.answer) {
-              showAnswer(sharedDuplicateView(saved.answer));
-              toast('That question has been answered before — showing the earlier answer.', 'success');
-              return;
-            }
-            if (saved.answer && currentAnswerQuestion === question && !answerEl.hidden) {
-              if (saved.answer.guidelines) {
-                currentAnswerGuidelines = normalizeGuidelines(saved.answer.guidelines) || currentAnswerGuidelines;
+          var thread = currentThread;
+          if (thread) {
+            thread.rootReadyPromise = recordAnswer(question, result.text, result.guidelines).then(function (saved) {
+              if (!saved) return null;
+              if (saved.duplicate && saved.answer) {
+                if (currentThread === thread) {
+                  showAnswer(sharedDuplicateView(saved.answer));
+                  toast('That question has been answered before — showing the earlier answer.', 'success');
+                }
+                return saved;
               }
-              ensureOwnerAnswerActions(
-                saved.answer.id,
-                question,
-                Boolean(saved.localOnly),
-                saved.answer.reanswersRemaining
-              );
-              if (!saved.answer.guidelines && currentAnswerGuidelines) {
-                persistGeneratedGuidelines(saved.answer.id, Boolean(saved.localOnly), currentAnswerGuidelines)
-                  .then(function (stored) {
-                    if (stored && currentAnswerQuestion === question) {
-                      currentAnswerGuidelines = stored;
-                    }
-                  });
-              }
-            }
-          });
+              applySavedRoot(thread, saved);
+              return saved;
+            });
+          }
         })
         .catch(function (err) {
           clearTimeout(timer);
@@ -3146,12 +3717,14 @@
       heroInput.focus();
       return;
     }
-    activateTab('qa');
+    var followUp = isFollowUpMode();
+    if (!followUp) activateTab('qa');
     var panel = tabPanels.qa;
     if (panel && panel.scrollIntoView) {
       panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    askQuestion(question);
+    if (followUp) askFollowUp(question);
+    else askQuestion(question);
   }
 
   heroForm.addEventListener('submit', function (event) {
@@ -3172,6 +3745,7 @@
     if (user) applyAccount(user);
   });
   activateTab(tabFromHash(), { updateHash: false });
+  syncHeroPlaceholder();
 
   if (location.hash === '#guidelines') {
     openModal(guidelinesModal);
