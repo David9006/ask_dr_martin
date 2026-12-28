@@ -12,6 +12,32 @@
   var MAX_HISTORY = 20;
   var MAX_CACHED_GUIDELINES = 50;
   var TAB_NAMES = ['home', 'clubs', 'news', 'services', 'qa'];
+  var SENSITIVE_QUERY_KEYS = /^(email|username|password|password2|currentpassword|newpassword|newpassword2|apikey)$/i;
+
+  // A native form submit without method="post" can put credentials in the URL.
+  // Strip any that slipped into the address bar so they are not kept in history.
+  function scrubSensitiveQuery() {
+    var search = location.search;
+    if (!search || search.length < 2) return;
+    var parts = search.slice(1).split('&').filter(Boolean);
+    var kept = parts.filter(function (part) {
+      var key = part.split('=')[0].replace(/\+/g, ' ');
+      try {
+        key = decodeURIComponent(key);
+      } catch (err) {
+        /* keep the raw key */
+      }
+      return !SENSITIVE_QUERY_KEYS.test(key);
+    });
+    if (kept.length === parts.length) return;
+    var next = location.pathname + (kept.length ? '?' + kept.join('&') : '') + location.hash;
+    try {
+      window.history.replaceState(null, '', next);
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  scrubSensitiveQuery();
 
   function $(selector, root) {
     return (root || document).querySelector(selector);
@@ -103,7 +129,7 @@
       var hash = '#' + name;
       if (location.hash !== hash) {
         try {
-          history.replaceState(null, '', hash);
+          window.history.replaceState(null, '', hash);
         } catch (err) {
           location.hash = hash;
         }

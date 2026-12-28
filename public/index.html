@@ -23,7 +23,7 @@
     </nav>
 
     <div class="header-right">
-      <form class="subscriber" id="auth-form" novalidate>
+      <form class="subscriber" id="auth-form" method="post" novalidate>
         <label for="auth-email">Email</label>
         <div class="sub-field">
           <input id="auth-email" name="email" type="email" autocomplete="email" spellcheck="false" aria-describedby="auth-email-error" placeholder="you@example.com">
@@ -244,7 +244,7 @@
         <strong class="notice-title">Sign in to manage your account</strong>
         <span>Log in or sign up at the top of the page to change your username, email or password.</span>
       </div>
-      <form id="account-form" novalidate>
+      <form id="account-form" method="post" novalidate>
         <div class="form-row">
           <label for="account-username">Username</label>
           <input id="account-username" name="username" type="text" autocomplete="username" spellcheck="false" maxlength="20" placeholder="runner_42">
@@ -277,7 +277,7 @@
     </div>
 
     <div class="settings-panel" id="settings-panel-ai" role="tabpanel" aria-labelledby="settings-tab-ai" hidden>
-      <form id="settings-form" novalidate>
+      <form id="settings-form" method="post" novalidate>
         <div class="form-row">
           <label for="ai-base">Endpoint base URL</label>
           <input id="ai-base" name="baseUrl" type="url" spellcheck="false" placeholder="https://api.openai.com/v1">
