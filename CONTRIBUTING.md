@@ -1,8 +1,8 @@
 # Contributing to Ask Dr. Martin
 
-> 如何本地运行、修改、测试和部署 “Ask Dr. Martin”。
+> 如何本地运行、修改和测试 “Ask Dr. Martin”。
 >
-> How to run, change, test and deploy “Ask Dr. Martin”.
+> How to run, change, and test “Ask Dr. Martin”.
 
 **文档语言 / Languages:** [中文](#中文) · [English](#english) · [README](README.md)
 
@@ -41,7 +41,7 @@ public/                        Cloudflare Pages 的构建输出目录
   js/data.js                   静态数据：归档问答、示例 club 后备、新闻、服务、指南
   js/ai.js                     AI 设置读写/迁移、system prompt、OpenAI 兼容请求与错误映射
   js/auth.js                   账户/问答/设置接口客户端、会话持久化
-  js/markdown.js               Markdown + KaTeX(mhchem) 渲染（块级与行内 `renderInline`）、DOMPurify 清洗
+  js/markdown.js               Markdown + KaTeX (with mhchem) 渲染（块级与行内 `renderInline`）、DOMPurify 清洗
   js/app.js                    标签页路由、账户表单、Q&A 视图、Home 渲染、弹窗、toast
   vendor/                      本地第三方库（含 licenses/）
     marked.umd.js              marked 18.4.2（Markdown）
@@ -217,58 +217,6 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 - 新页面功能：优先改 `public/js/data.js`（纯数据）和 `app.js`（视图）；样式集中在 `styles.css`。
 - 不提交密钥：`.dev.vars`、`.env*`、`server/data/`、`*.db`、`*.log`、`.wrangler/` 均在 `.gitignore` 中；代码里不要硬编码 key。
 - **目前没有自动化测试套件**。提交前至少手工验证：注册/登录/登出、设置保存（登录后加密 / 未登录本机）、提问（有 key / 无 key / 取消 / 超时）、公开列表翻页、追问（共享/本机历史/归档回答页 placeholder 为 `Follow up ...`、提交后接在上一个问题下面、追问有独立的 `Answer again` / `Delete follow-up` / `Copy answer` 和 click here、登录后追问对其他用户可见且刷新后仍在、未登录追问保存在本机、删除根问题级联删除追问、取消/失败/无 key 显示线程内状态并可重试）、Create a club（城市必填 / 完全线上 / 未登录提示 / 地图解析城市名：北京、北京市、Peking → Beijing；无效城市提示）、Club settings（owner 改基本信息 / 删除 club；moderator 只读 details 管理成员；member 只读查看；访客/pending 无入口且 API 返回 401/403）、加入审核（Join → Request pending → Approve/Reject、刷新保持、Cancel request、Leave club）、角色切换（moderator/member）与权限拦截、定位排序（同城优先 / 拒绝定位时线上优先）、重新回答（自己的问题才显示按钮、生成成功覆盖回答/guidelines 并刷新次数、取消/失败恢复原回答、第 6 次被禁用/拒绝、别人的问题无按钮）、问题显示与回答、click here 弹窗的 Markdown/KaTeX（问题中的 `$\ce{N2O}$`/粗体/行内代码/链接，弹窗中的 `$p = mv$`、`\ce{}`、粗体/列表/表格，回答正文无标题）、恶意 HTML 被清洗、移动端无横向溢出。
-
-#### 部署到 Cloudflare Pages
-
-项目按 **Pages 全栈**（静态资源 + Functions + D1）组织，`wrangler.toml` 中 `pages_build_output_dir = "public"`。
-
-1. 创建数据库（若还没有）：
-
-```bash
-npx wrangler login
-npx wrangler d1 create ask-dr-martin-db
-```
-
-把输出的 `database_id` 填进 `wrangler.toml` 的 `[[d1_databases]]`（binding 必须是 `DB`）。首次或改过 `schema.sql` 后应用表结构：
-
-```bash
-npm run db:init          # 远端 D1：wrangler d1 execute ask-dr-martin-db --remote --file=./schema.sql
-```
-
-> `answer_guidelines`、`answers.reanswer_count`、`clubs`、`club_members` 和 `app_meta` 表带有兼容兜底：API 首次用到时会自动 `CREATE TABLE IF NOT EXISTS`/`ALTER TABLE ADD COLUMN`，clubs 初始化还会写入官方示例 club、为已有 club 补 owner 成员行，并通过 `app_meta` 标记执行一次现有城市名地图标准化，所以即使先上线代码、忘了立刻跑迁移，对应接口也不会因为缺表报 `schema_missing`；`schema.sql` 仍是新数据库的权威定义，建议照常执行 `npm run db:init`。
-
-2. 设置加密密钥：
-
-```bash
-openssl rand -base64 32
-npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
-```
-
-3. 部署，二选一：
-
-- **直接上传**：`npm run deploy`，或 `npx wrangler pages deploy public --project-name ask-dr-martin`。
-- **接 GitHub（推荐）**：Dashboard → Workers & Pages → Create → Pages → Connect to Git，选择仓库后设置：
-
-| 设置 | 值 |
-| --- | --- |
-| Framework preset | None |
-| Build command | 留空 |
-| Build output directory | `public` |
-
-`functions/` 必须留在仓库根目录（不能放进 `public/`），Pages 会自动把它编译成 `/api/*`；`functions/` 可以用相对路径 import `src/api/`。如果 D1 是在 Dashboard 创建的，到 **Settings → Bindings → D1 database** 确认变量名是 `DB`。
-
-4. 验证：`GET https://<项目>.pages.dev/api/health` 返回 `{"ok":true}`；打开页面后 `GET /api/questions` 能取到 `{questions:[], total:0, ...}`；注册一个测试账号、保存 AI 设置并提一个问题。
-
-**部署常见问题**
-
-| 现象 | 原因 / 处理 |
-| --- | --- |
-| `{"error":{"code":"db_unbound"}}` | 没有绑定 D1，或绑定变量名不是 `DB` |
-| `no such table: xxx` | 本地/远端搞混了，或改了 schema 没重新应用；远端跑 `npm run db:init` |
-| `{"error":{"code":"schema_missing"}}` | 同上，按 message 里的命令执行 |
-| 静态页面 404 | Pages 的 Build output directory 不是 `public` |
-| 保存设置返回 500 | 查看 Pages 日志；多数是远端 D1 缺表，跑 `npm run db:init` |
-| 登录一直 401 | 密码哈希只支持 `pbkdf2`；旧的 scrypt 本地库需要重建（删除本地 DB） |
 
 #### 发布到 GitHub 之前
 
@@ -511,58 +459,6 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 - New UI feature: prefer `public/js/data.js` for data and `app.js` for views; styles live in `styles.css`.
 - Never commit secrets: `.dev.vars`, `.env*`, `server/data/`, `*.db`, `*.log`, `.wrangler/` are gitignored; do not hard-code keys.
 - **There is no automated test suite.** Before submitting, manually verify: register/login/logout, settings save (encrypted when signed in / local when signed out), asking (with key / without key / cancel / timeout), public feed pagination, follow-ups (answer page placeholder `Follow up ...` on shared/local history/archive questions, new follow-up stacked under the previous question, independent `Answer again` / `Delete follow-up` / `Copy answer` and click-here guidelines, signed-in follow-ups visible to other readers and persisted across reloads, signed-out follow-ups kept locally, deleting a root removes its follow-ups, cancel/error/missing-key in-thread statuses with retry), Create a club (required city / fully online / logged-out prompt / map-resolved city names: 北京, 北京市, Peking → Beijing; invalid city error), Club settings (owner edits details / deletes club; moderator read-only details and member management; member read-only; guests/pending have no entry point and get 401/403 from the API), join approval (Join → Request pending → Approve/Reject, persists on reload, Cancel request, Leave club), role changes (moderator/member) and permission checks, User settings (username change / email change requiring current password / password change signing out other sessions / AI key), location ordering (city first / online first when location is denied), re-answer (button only on own questions, replaces answer/guidelines and updates the count, cancel/error restores the old answer, sixth attempt disabled/rejected, no button on others' questions), Markdown/KaTeX in question displays, answers and the click-here modal (question `$\ce{N2O}$`/bold/code/links, modal `$p = mv$`, `\ce{}`, bold/lists/tables, no headings in the answer body), malicious HTML sanitised, and no horizontal overflow on mobile.
-
-#### Deploying to Cloudflare Pages
-
-The project is a **full-stack Pages** app (static assets + Functions + D1); `wrangler.toml` sets `pages_build_output_dir = "public"`.
-
-1. Create the database (if you do not have one):
-
-```bash
-npx wrangler login
-npx wrangler d1 create ask-dr-martin-db
-```
-
-Copy the printed `database_id` into `[[d1_databases]]` in `wrangler.toml` (the binding must be named `DB`). Apply the schema on the first deploy and after every `schema.sql` change:
-
-```bash
-npm run db:init          # remote D1: wrangler d1 execute ask-dr-martin-db --remote --file=./schema.sql
-```
-
-> `answer_guidelines`, `answers.reanswer_count`, `clubs`, `club_members` and `app_meta` have a compatibility fallback: the API runs `CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ADD COLUMN` on first use, and club initialisation seeds the official sample clubs, backfills owner rows for existing clubs and runs the one-off map normalisation of existing club cities tracked in `app_meta`, so shipping code before running the migration will not make those endpoints fail with `schema_missing`. `schema.sql` is still the canonical definition for fresh databases, so running `npm run db:init` remains the recommended step.
-
-2. Set the encryption secret:
-
-```bash
-openssl rand -base64 32
-npx wrangler pages secret put SETTINGS_KEY --project-name ask-dr-martin
-```
-
-3. Deploy, either way:
-
-- **Direct upload**: `npm run deploy`, or `npx wrangler pages deploy public --project-name ask-dr-martin`.
-- **Connect GitHub (recommended)**: Dashboard → Workers & Pages → Create → Pages → Connect to Git, pick the repository, then use:
-
-| Setting | Value |
-| --- | --- |
-| Framework preset | None |
-| Build command | leave empty |
-| Build output directory | `public` |
-
-Keep `functions/` at the repository root (not inside `public/`); Pages compiles it into `/api/*` and it can import `src/api/` via relative paths. If D1 was created in the dashboard, check **Settings → Bindings → D1 database** uses the variable name `DB`.
-
-4. Verify: `GET https://<project>.pages.dev/api/health` returns `{"ok":true}`; `GET /api/questions` returns `{questions:[], total:0, ...}` on a fresh database; register a test account, save AI settings and ask a question.
-
-**Deployment troubleshooting**
-
-| Symptom | Cause / fix |
-| --- | --- |
-| `{"error":{"code":"db_unbound"}}` | D1 not bound, or the binding is not named `DB` |
-| `no such table: xxx` | Wrong local/remote database, or schema not re-applied; run `npm run db:init` for remote |
-| `{"error":{"code":"schema_missing"}}` | Same as above; run the command in the message |
-| Static page 404 | Pages Build output directory is not `public` |
-| Saving settings returns 500 | Check Pages logs; usually a missing remote table — run `npm run db:init` |
-| Login always 401 | Password hashes support `pbkdf2` only; rebuild old scrypt local databases (delete the local DB) |
 
 #### Before publishing to GitHub
 
