@@ -4,13 +4,13 @@
 >
 > A working recreation of the “Ask Dr. Martin” page from the textbook: a plain HTML / CSS / JavaScript front end with a Cloudflare Pages Functions API and a D1 database.
 
-**文档语言 / Languages:** [中文](#中文) · [English](#english) · [贡献者指南 / Contributing](CONTRIBUTING.md)
+**文档语言 / Languages:** [中文](#中文) · [English](#english)
 
 ---
 
 ## 中文
 
-这份文档是**用户指南**（怎么使用网站）；**贡献者指南**（怎么修改、运行和部署）见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+这份文档是**用户指南**（怎么使用网站）。
 
 ### 用户指南
 
@@ -52,7 +52,7 @@ npm start
 7. 回答页底部对**自己的问题**提供 `Answer again (N left)`：用当前问题重新调用 AI，成功后覆盖原回答及其 guidelines 并消耗一次机会（每题最多 5 次）；取消或出错会保留原回答。
 8. **追问与 thread**：打开任意问题的回答页面（共享问题、本机历史或内置归档都行）时，顶部提问框的提示词会变成 `Follow up ...`。提交后，追问会用与普通问题相同的 system prompt、格式和 guidelines 要求生成回答（并把同一 thread 之前的问题和回答作为多轮 user/assistant 消息一起发给 AI），然后以统一的线程样式接在上一个问题下面，显示在同一个回答界面里。每条追问都有自己的 `Answer again (N left)`（仅本人、最多 5 次）、`Delete follow-up`（仅本人）、`Copy answer` 和自己的 click here guidelines。登录用户提交的追问会保存到共享 Q&A（内置归档 thread 使用 `seed-running`），其他用户打开同一问题时也会看到按相同样式接在下面的追问；未登录时的追问只保存在本机浏览器。删除一个问题会同时删除它的所有追问；追问的取消、未配置 key、失败或超时都会显示在线程内的状态中，并提供重试。
 
-**问题、回答与 click here guidelines 支持 Markdown 和 KaTeX 数学公式**（显示前会清洗，详见 [CONTRIBUTING.md](CONTRIBUTING.md)）：
+**问题、回答与 click here guidelines 支持 Markdown 和 KaTeX 数学公式**（显示前会清洗，详见贡献者指南）：
 
 - **问题本身**在 Q&A 列表、回答页标题、首页 Latest answer 卡片和删除确认框中也按行内 Markdown + KaTeX 渲染（`ADM.markdown.renderInline()`，经 DOMPurify 清洗）：例如 `$\ce{N2O}$`、`$E = mc^2$`、`**粗体**`、`*斜体*`、行内代码和链接都会正确显示，而不是原样显示 `$` / `**`。
 - 回答正文的 Markdown：粗体/斜体、列表、表格、引用、行内代码/代码块、链接等。**AI 回答正文不使用任何标题**（没有 `#` 标题或标题行）；标题只允许出现在 **click here** 打开的 guidelines 弹窗中。追问的问题、回答和 guidelines 使用完全相同的渲染规则。
@@ -102,7 +102,7 @@ npm start
 - **已登录**：设置通过 `GET/POST /api/settings` 存在账号里，按账户隔离，换设备登录也会带过来；保存到账号后会清除本机副本。服务器会先用 `SETTINGS_KEY` 做 AES-256-GCM 加密再写进 D1。
 - **未登录**：只写入本机 `localStorage("adm.ai.settings")`。首次登录或注册时，如果账号里还没有设置，会把本机这份上传到账号并删除本机副本；如果账号已有设置则以账号为准。
 - 浏览器会**直接从页面请求你填写的 endpoint**，因此该服务必须允许来自本站的 **CORS** 请求；否则页面会提示网络错误。
-- 服务器会把 key 解密后只返回给已登录的本人（浏览器需要它直连服务商），传输走 HTTPS。没有配置 `SETTINGS_KEY` 时，密钥会以明文存进 D1；公开部署时请按 [CONTRIBUTING.md](CONTRIBUTING.md) 配置好它。
+- 服务器会把 key 解密后只返回给已登录的本人（浏览器需要它直连服务商），传输走 HTTPS。没有配置 `SETTINGS_KEY` 时，密钥会以明文存进 D1；公开部署时请按贡献者指南配置好它。
 
 #### 用户常见问题
 
@@ -114,15 +114,11 @@ npm start
 | 看不到刚问过的回答 | 登录后才会保存到账号；未登录只存在当前浏览器，且最多 20 条 |
 | 想看别的用户问了什么 | 打开 Q&A 标签页；超过 50 条时点 `Show older questions` |
 
-### 贡献者指南
-
-贡献者指南（技术栈、目录结构、本地开发、API 参考、数据模型、部署与已知限制）已移至 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
 ---
 
 ## English
 
-This document is the **user guide** (how to use the site); see [CONTRIBUTING.md](CONTRIBUTING.md) for the **contributor guide** (how to run, change and deploy it).
+This document is the **user guide** (how to use the site).
 
 ### User guide
 
@@ -164,7 +160,7 @@ You can browse every tab and read the archived answer without an account. Asking
 7. The answer page shows `Answer again (N left)` for **your own questions**: it asks the AI again, replaces the answer and its guidelines on success, and uses one of at most 5 re-answers per question; cancelling or failing keeps the previous answer.
 8. **Follow-ups and threads**: opening the answer page for any question (shared, local history or built-in archive) changes the hero input placeholder to `Follow up ...`. Submitting a follow-up asks the AI with the same system prompt, formatting and guidelines requirements as a normal question (sending the earlier questions and answers in the thread as multi-turn user/assistant messages to the AI), then stacks the answer below the previous question in a single threaded answer page. Each follow-up has its own `Answer again (N left)` (own entries only, still capped at 5), `Delete follow-up` (own entries only), `Copy answer` and its own click-here guidelines. Signed-in follow-ups are stored in the shared Q&A (the built-in archive thread uses `seed-running`), so other readers see the same thread in the same stacked style; signed-out follow-ups stay in this browser only. Deleting a root question also deletes its follow-ups; follow-up cancellations, missing keys, errors and timeouts appear as in-thread statuses with retry actions.
 
-**Questions, answers and click-here guidelines support Markdown and KaTeX math** (sanitized before display; see [CONTRIBUTING.md](CONTRIBUTING.md) for details):
+**Questions, answers and click-here guidelines support Markdown and KaTeX math** (sanitized before display; see the contributor guide for details):
 
 - **Questions themselves** render inline Markdown + KaTeX in the Q&A list, the answer page heading, the home Latest answer card and the delete confirmation box (via `ADM.markdown.renderInline()`, sanitised by DOMPurify): for example `$\ce{N2O}$`, `$E = mc^2$`, `**bold**`, `*italic*`, inline code and links display properly instead of showing raw `$` / `**`.
 - Markdown in the answer body: bold/italic, lists, tables, block quotes, inline code/code blocks, links. **AI answers never use headings** (no `#` headings or title lines); headings are allowed only in the **click here** guidelines modal. Follow-up questions, answers and guidelines follow exactly the same rendering rules.
@@ -225,7 +221,3 @@ Click the ⚙ button in the header to open **User settings**; the modal has two 
 | “Endpoint or model not found” | Check the base URL (usually ends in `/v1`) and model name |
 | A recent answer is missing | Answers are saved only for signed-in users; signed-out history is per browser and capped at 20 |
 | Read other readers' questions | Open the Q&A tab; use `Show older questions` past the first 50 |
-
-### Contributor guide
-
-The contributor guide (stack, project layout, local development, API reference, data model, deployment and known limitations) has moved to [CONTRIBUTING.md](CONTRIBUTING.md).
