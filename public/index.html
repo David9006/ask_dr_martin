@@ -176,8 +176,9 @@
         <span id="club-location-text">Use your location to see clubs in your city first.</span>
         <button class="btn ghost small" type="button" id="club-locate">Use my location</button>
       </div>
+      <div class="club-invite-panel" id="club-invite-panel" aria-live="polite" hidden></div>
       <div class="grid-3" id="clubs-grid"></div>
-      <p class="panel-note">Anyone signed in can create a club — it appears here right away, with no review step. Join requests are approved by the club owner or a moderator; only club members can see the member list via Club settings, and you can leave a club at any time.</p>
+      <p class="panel-note">Anyone signed in can create a club — it appears here right away, with no review step. Public clubs are visible to everyone; private clubs are only visible to their members and can be joined with the invite link the owner shares. Join requests are approved by the club owner or a moderator; only club members can see the member list via Club settings, and you can leave a club at any time.</p>
     </div>
   </section>
 
@@ -337,6 +338,20 @@
           </div>
         </fieldset>
 
+        <fieldset class="form-row club-mode-field">
+          <legend>Who can see this club?</legend>
+          <div class="club-mode-options">
+            <label class="club-mode-option">
+              <input type="radio" name="club-visibility" value="public" checked>
+              <span><strong>Public</strong><small>Listed on the Clubs page for everyone. Anyone can ask to join.</small></span>
+            </label>
+            <label class="club-mode-option">
+              <input type="radio" name="club-visibility" value="private">
+              <span><strong>Private</strong><small>Only members can see it. People join with the link you share.</small></span>
+            </label>
+          </div>
+        </fieldset>
+
         <div class="form-row" id="club-city-row">
           <label for="club-city">City</label>
           <input id="club-city" name="city" type="text" maxlength="80" autocomplete="off" placeholder="e.g. London">
@@ -376,6 +391,15 @@
           <button type="submit" class="btn primary" id="club-submit">Create club</button>
         </div>
       </form>
+
+      <div class="club-invite" id="club-invite-box" hidden>
+        <h3 class="club-invite-title">Invite link</h3>
+        <p class="form-hint">This club is private. Share this link with the people you want in it — anyone who opens the link can join.</p>
+        <div class="key-row">
+          <input id="club-invite-link" type="text" readonly spellcheck="false" aria-label="Private club invite link">
+          <button type="button" class="btn ghost small" id="club-invite-copy">Copy</button>
+        </div>
+      </div>
     </div>
 
     <div class="settings-panel" id="club-panel-members" hidden>

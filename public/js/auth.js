@@ -241,8 +241,18 @@
     return request('/api/clubs/' + encodeURIComponent(id), { method: 'DELETE' });
   }
 
-  function joinClub(id) {
-    return request('/api/clubs/' + encodeURIComponent(id) + '/join', { method: 'POST' }).then(function (payload) {
+  function getClub(id, invite) {
+    var query = invite ? '?invite=' + encodeURIComponent(invite) : '';
+    return request('/api/clubs/' + encodeURIComponent(id) + query).then(function (payload) {
+      return payload || {};
+    });
+  }
+
+  function joinClub(id, invite) {
+    return request('/api/clubs/' + encodeURIComponent(id) + '/join', {
+      method: 'POST',
+      body: invite ? { invite: invite } : undefined
+    }).then(function (payload) {
       return payload || {};
     });
   }
@@ -399,6 +409,7 @@
     createClub: createClub,
     updateClub: updateClub,
     deleteClub: deleteClub,
+    getClub: getClub,
     joinClub: joinClub,
     leaveClub: leaveClub,
     listClubMembers: listClubMembers,

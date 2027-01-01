@@ -911,6 +911,68 @@ main {
   color: #7a5a1c;
 }
 
+.badge.private {
+  border-color: #d8c7c7;
+  background: #f9efef;
+  color: #8a4444;
+}
+
+.club-invite-panel {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #d8c7c7;
+  border-radius: 8px;
+  background: #fdf7f7;
+}
+
+.club-invite-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.club-invite-panel-head h3 {
+  margin: 0;
+  font-size: 15px;
+  color: #1c3745;
+}
+
+.club-invite-panel .meta,
+.club-invite-panel .club-blurb {
+  margin: 0 0 6px;
+}
+
+.club-invite-panel .club-actions {
+  margin-top: 6px;
+}
+
+.club-invite {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid #d8c7c7;
+  border-radius: 8px;
+  background: #fdf7f7;
+}
+
+.club-invite-title {
+  margin: 0;
+  font-size: 13px;
+  color: #8a4444;
+}
+
+.club-invite .form-hint {
+  margin: 0;
+}
+
+.club-invite .key-row input {
+  font-size: 12px;
+}
+
 .club-readonly-note {
   margin: 0 0 12px;
 }
