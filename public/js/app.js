@@ -363,12 +363,14 @@
         loadFeed(true, { quiet: true });
         loadClubs();
       }
+      renderClubInvitePanel();
       syncHeroPlaceholder();
       return;
     }
 
     renderQAList();
     renderHome();
+    renderClubInvitePanel();
     showQAList(false);
     if (identityChanged) {
       loadFeed(true, { quiet: true });
@@ -448,6 +450,10 @@
   /* ------------------------------------------------------------ data views */
 
   var clubsGrid = $('#clubs-grid');
+  var clubInvitePanel = $('#club-invite-panel');
+  var clubInviteBox = $('#club-invite-box');
+  var clubInviteLinkInput = $('#club-invite-link');
+  var clubInviteCopyButton = $('#club-invite-copy');
   var clubLocationBox = $('#club-location');
   var clubLocationText = $('#club-location-text');
   var clubLocateButton = $('#club-locate');
@@ -491,6 +497,8 @@
   var clubMembersPayload = null;
   var clubMembersBusy = false;
   var pendingClubDelete = null;
+  // Set when the page is opened from a private club's invite link.
+  var clubInvite = { id: '', token: '', club: null, invited: false, busy: false };
   var newsList = $('#news-list');
   var servicesGrid = $('#services-grid');
   var guidelinesTitle = $('#guidelines-title');
@@ -631,6 +639,7 @@
       } else {
         badges.push('<span class="badge">' + escapeHtml(cityLabel || 'In person') + '</span>');
       }
+      if (club.visibility === 'private') badges.push('<span class="badge private">Private</span>');
       if (isOwner) badges.push('<span class="badge yours">Your club</span>');
       if (isJoined) {
         badges.push('<span class="badge joined">Joined</span>');
@@ -698,6 +707,84 @@
     }).catch(function (err) {
       if (err && err.code === 'offline') return;
       toast('Could not load community clubs. Try again in a moment.', 'error');
+    });
+  }
+
+  function renderClubInvitePanel() {
+    if (!clubInvitePanel) return;
+    var club = clubInvite.club;
+    if (!club) {
+      clubInvitePanel.hidden = true;
+      clubInvitePanel.innerHTML = '';
+      return;
+    }
+    var isOwner = Boolean(club.mine || club.myRole === 'owner');
+    var isMember = !isOwner && club.myStatus === 'active';
+    var isPending = !isOwner && club.myStatus === 'pending';
+    var signedIn = Boolean(ADM.auth.getUser());
+    var html =
+      '<div class="club-invite-panel-head">' +
+        '<span class="badge private">Private club</span>' +
+        '<h3>' + escapeHtml(club.name) + '</h3>' +
+      '</div>' +
+      (club.author ? '<p class="club-host">Hosted by ' + escapeHtml(club.author) + '</p>' : '') +
+      '<dl class="meta">' +
+        '<div><dt>When</dt><dd>' + escapeHtml(club.schedule || 'Flexible') + '</dd></div>' +
+        '<div><dt>Where</dt><dd>' + escapeHtml(clubWhere(club)) + '</dd></div>' +
+        '<div><dt>Members</dt><dd>' + (Number(club.memberCount) || 0) + '</dd></div>' +
+      '</dl>' +
+      (club.blurb ? '<p class="club-blurb">' + escapeHtml(club.blurb) + '</p>' : '');
+    if (isOwner) {
+      html +=
+        '<div class="club-actions">' +
+          '<button class="btn primary small" type="button" data-invite-settings="' + escapeHtml(club.id) + '">Club settings</button>' +
+        '</div>';
+    } else if (isMember) {
+      html += '<p class="form-hint">You are already a member of this club — it is listed below.</p>';
+    } else if (isPending) {
+      html += '<p class="form-hint">Your join request is waiting for approval.</p>';
+    } else {
+      html +=
+        '<div class="club-actions">' +
+          '<button class="btn primary small" type="button" data-invite-join="' + escapeHtml(club.id) + '">' +
+            (signedIn ? 'Join this club' : 'Log in to join') +
+          '</button>' +
+        '</div>';
+    }
+    clubInvitePanel.innerHTML = html;
+    clubInvitePanel.hidden = false;
+  }
+
+  function readClubInviteFromUrl() {
+    var params;
+    try {
+      params = new URLSearchParams(location.search);
+    } catch (err) {
+      return false;
+    }
+    var id = String(params.get('club') || '').trim();
+    var token = String(params.get('invite') || '').trim();
+    if (!id || !token) return false;
+    clubInvite.id = id;
+    clubInvite.token = token;
+    return true;
+  }
+
+  function loadClubInvite() {
+    if (!clubInvite.id || !clubInvite.token) return;
+    ADM.auth.getClub(clubInvite.id, clubInvite.token).then(function (payload) {
+      if (!payload || !payload.club) return;
+      clubInvite.club = payload.club;
+      clubInvite.invited = Boolean(payload.invited);
+      renderClubInvitePanel();
+      activateTab('clubs', { updateHash: false });
+    }).catch(function (err) {
+      if (err && err.code === 'offline') return;
+      if (err && err.code === 'club_not_found') {
+        toast('That private club invite link is no longer valid.', 'error');
+        return;
+      }
+      toast(err && err.message ? err.message : 'Could not open that club invite link.', 'error');
     });
   }
 
@@ -771,6 +858,38 @@
     if (!clubForm) return 'in_person';
     var checked = clubForm.querySelector('input[name="club-mode"]:checked');
     return checked ? checked.value : 'in_person';
+  }
+
+  function currentClubVisibility() {
+    if (!clubForm) return 'public';
+    var checked = clubForm.querySelector('input[name="club-visibility"]:checked');
+    return checked && checked.value === 'private' ? 'private' : 'public';
+  }
+
+  function setClubVisibility(value) {
+    var wanted = value === 'private' ? 'private' : 'public';
+    if (!clubForm) return;
+    $$('input[name="club-visibility"]', clubForm).forEach(function (input) {
+      input.checked = input.value === wanted;
+    });
+  }
+
+  function buildClubInviteLink(club) {
+    if (!club || !club.id || !club.inviteToken) return '';
+    return location.origin + location.pathname +
+      '?club=' + encodeURIComponent(club.id) +
+      '&invite=' + encodeURIComponent(club.inviteToken) +
+      '#clubs';
+  }
+
+  // Owners of a private club get the share link inside the settings dialog.
+  function syncClubInviteBox(club) {
+    if (!clubInviteBox) return;
+    var isOwner = Boolean(club && (club.mine || club.myRole === 'owner'));
+    var link = isOwner && club.visibility === 'private' ? buildClubInviteLink(club) : '';
+    clubInviteBox.hidden = !link;
+    if (clubInviteLinkInput) clubInviteLinkInput.value = link;
+    if (clubInviteCopyButton) clubInviteCopyButton.disabled = !link;
   }
 
   function setClubFormError(message) {
@@ -858,6 +977,7 @@
     var mode = club.mode === 'online' ? 'online' : 'in_person';
     var radio = clubForm ? clubForm.querySelector('input[name="club-mode"][value="' + mode + '"]') : null;
     if (radio) radio.checked = true;
+    setClubVisibility(club.visibility === 'private' ? 'private' : 'public');
     if (clubCityInput) clubCityInput.value = cleanCityName(club.city || '');
     clubCityLookupRun += 1;
     setClubCityStatus('', false);
@@ -866,6 +986,7 @@
     if (clubPlaceInput) clubPlaceInput.value = club.place || '';
     if (clubBlurbInput) clubBlurbInput.value = club.blurb || '';
     syncClubModeFields();
+    syncClubInviteBox(club);
   }
 
   function resetClubForm() {
@@ -901,6 +1022,8 @@
       }
     }
     syncClubModeFields();
+    setClubVisibility('public');
+    syncClubInviteBox(null);
     setClubFormError('');
   }
 
@@ -1293,6 +1416,77 @@
     });
   }
 
+  if (clubInvitePanel) {
+    clubInvitePanel.addEventListener('click', function (event) {
+      var settingsButton = event.target.closest('[data-invite-settings]');
+      if (settingsButton) {
+        if (clubInvite.club) openClubSettings(clubInvite.club, 'details');
+        return;
+      }
+
+      var joinButton = event.target.closest('[data-invite-join]');
+      if (!joinButton || clubInvite.busy || !clubInvite.club) return;
+
+      if (!ADM.auth.getUser()) {
+        promptLogin('Log in first to join this private club.');
+        return;
+      }
+
+      var club = clubInvite.club;
+      clubInvite.busy = true;
+      joinButton.disabled = true;
+      joinButton.textContent = 'Joining…';
+      ADM.auth.joinClub(club.id, clubInvite.token).then(function (payload) {
+        clubInvite.busy = false;
+        if (payload && payload.club) applyClubPayload(payload.club);
+        clubInvite.club = null;
+        renderClubInvitePanel();
+        loadClubs();
+        toast(
+          payload && payload.requestPending
+            ? 'Join request sent — a moderator or the owner needs to approve it.'
+            : 'You joined ' + club.name + '.',
+          'success'
+        );
+      }).catch(function (err) {
+        clubInvite.busy = false;
+        renderClubInvitePanel();
+        if (err && err.code === 'invalid_session') {
+          promptLogin('Your session expired — log in again.');
+          return;
+        }
+        toast(err && err.message ? err.message : 'Could not join this club. Try again.', 'error');
+      });
+    });
+  }
+
+  if (clubInviteCopyButton) {
+    clubInviteCopyButton.addEventListener('click', function () {
+      var link = clubInviteLinkInput ? clubInviteLinkInput.value : '';
+      if (!link) return;
+      var done = function () {
+        toast('Invite link copied.', 'success');
+      };
+      var fallback = function () {
+        if (clubInviteLinkInput) {
+          clubInviteLinkInput.focus();
+          clubInviteLinkInput.select();
+        }
+        try {
+          document.execCommand('copy');
+          done();
+        } catch (err) {
+          toast('Select the link in the box above to copy it.', 'info');
+        }
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(done).catch(fallback);
+      } else {
+        fallback();
+      }
+    });
+  }
+
   if (confirmClubDeleteButton) {
     confirmClubDeleteButton.addEventListener('click', function () {
       if (!pendingClubDelete || confirmClubDeleteButton.disabled) return;
@@ -1459,7 +1653,8 @@
         level: level,
         schedule: schedule,
         place: place,
-        blurb: blurb
+        blurb: blurb,
+        visibility: currentClubVisibility()
       };
       var action = isEdit ? ADM.auth.updateClub(editId, payload) : ADM.auth.createClub(payload);
 
@@ -1476,7 +1671,9 @@
         toast(
           isEdit
             ? 'Club updated — ' + club.name + '.'
-            : 'Club created — ' + club.name + ' is now listed on the Clubs page.',
+            : club.visibility === 'private'
+              ? 'Private club created — open Club settings to copy its invite link.'
+              : 'Club created — ' + club.name + ' is now listed on the Clubs page.',
           'success'
         );
       }).catch(function (err) {
@@ -3768,6 +3965,8 @@
   });
   activateTab(tabFromHash(), { updateHash: false });
   syncHeroPlaceholder();
+
+  if (readClubInviteFromUrl()) loadClubInvite();
 
   if (location.hash === '#guidelines') {
     openModal(guidelinesModal);

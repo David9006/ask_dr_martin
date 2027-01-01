@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS clubs (
   schedule TEXT NOT NULL DEFAULT '',
   place TEXT NOT NULL DEFAULT '',
   blurb TEXT NOT NULL DEFAULT '',
+  -- 'public' clubs are listed for everyone; 'private' clubs are only visible
+  -- to their members and can be joined through the owner's invite link.
+  visibility TEXT NOT NULL DEFAULT 'public',
+  invite_token TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -82,5 +86,6 @@ CREATE TABLE IF NOT EXISTS app_meta (
 CREATE INDEX IF NOT EXISTS answers_user_created ON answers (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 CREATE INDEX IF NOT EXISTS clubs_created ON clubs (created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS clubs_invite_token ON clubs (invite_token) WHERE invite_token IS NOT NULL;
 CREATE INDEX IF NOT EXISTS club_members_user ON club_members (user_id, status);
 CREATE INDEX IF NOT EXISTS club_members_club ON club_members (club_id, status);

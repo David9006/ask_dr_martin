@@ -64,8 +64,15 @@ const CLUBS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clubs (
   schedule TEXT NOT NULL DEFAULT '',
   place TEXT NOT NULL DEFAULT '',
   blurb TEXT NOT NULL DEFAULT '',
+  visibility TEXT NOT NULL DEFAULT 'public',
+  invite_token TEXT,
   created_at TEXT NOT NULL
 )`;
+// Clubs predate the public/private split, so add the columns on first use.
+const CLUB_VISIBILITY_COLUMN_SQL = "ALTER TABLE clubs ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public'";
+const CLUB_INVITE_COLUMN_SQL = 'ALTER TABLE clubs ADD COLUMN invite_token TEXT';
+const CLUB_INVITE_INDEX_SQL =
+  'CREATE UNIQUE INDEX IF NOT EXISTS clubs_invite_token ON clubs (invite_token) WHERE invite_token IS NOT NULL';
 const CLUB_MEMBERS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS club_members (
   club_id TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -218,6 +225,26 @@ async function ensureClubsSchema(db) {
   await ensureTable(db, 'clubs', CLUBS_TABLE_SQL);
   await ensureTable(db, 'club_members', CLUB_MEMBERS_TABLE_SQL);
   await ensureTable(db, 'app_meta', APP_META_TABLE_SQL);
+  for (const [column, sql] of [
+    ['visibility', CLUB_VISIBILITY_COLUMN_SQL],
+    ['invite_token', CLUB_INVITE_COLUMN_SQL]
+  ]) {
+    try {
+      await db.prepare(`SELECT ${column} FROM clubs LIMIT 1`).first();
+    } catch (err) {
+      if (!/no such column/i.test(String(err && err.message))) throw err;
+      try {
+        await db.prepare(sql).run();
+      } catch (alterErr) {
+        if (!/duplicate column/i.test(String(alterErr && alterErr.message))) throw alterErr;
+      }
+    }
+  }
+  try {
+    await db.prepare(CLUB_INVITE_INDEX_SQL).run();
+  } catch (err) {
+    /* the index is an optimisation only — older SQLite builds may skip it */
+  }
   await normalizeExistingClubCities(db);
   await seedOfficialClubs(db);
   // Existing clubs created before club_members existed still need an owner row.
@@ -251,6 +278,8 @@ export async function handleApi(request, env, options = {}) {
     if (request.method === 'GET') {
       const membersMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members$/.exec(path);
       if (membersMatch) return await getClubMembers(request, db, membersMatch[1]);
+      const clubMatch = /^\/clubs\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (clubMatch) return await getClub(request, db, clubMatch[1]);
       const followUpsMatch = /^\/questions\/([A-Za-z0-9_-]+)\/followups$/.exec(path);
       if (followUpsMatch) return await listFollowUps(request, db, followUpsMatch[1]);
     }
@@ -1077,13 +1106,17 @@ function cleanMultiline(value) {
 }
 
 const CLUB_ROW_SELECT = `SELECT c.id, c.user_id, c.name, c.mode, c.city, c.level, c.schedule, c.place,
-        c.blurb, c.created_at, u.username,
+        c.blurb, c.visibility, c.invite_token, c.created_at, u.username,
         (SELECT count(*) FROM club_members m WHERE m.club_id = c.id AND m.status = 'active') AS member_count,
         (SELECT count(*) FROM club_members m WHERE m.club_id = c.id AND m.status = 'pending') AS pending_count,
         vm.role AS my_role, vm.status AS my_status
  FROM clubs c
  JOIN users u ON u.id = c.user_id
  LEFT JOIN club_members vm ON vm.club_id = c.id AND vm.user_id = ?`;
+
+function newClubInviteToken() {
+  return randomToken().slice(0, 24);
+}
 
 function mapClub(row, viewerId) {
   const online = row.mode === 'online';
@@ -1102,6 +1135,9 @@ function mapClub(row, viewerId) {
     schedule: row.schedule || '',
     place: row.place || '',
     blurb: row.blurb || '',
+    visibility: row.visibility === 'private' ? 'private' : 'public',
+    // The share link is only handed back to the club owner.
+    inviteToken: isOwner ? row.invite_token || '' : '',
     author: row.username || '',
     mine: isOwner,
     memberCount: Number(row.member_count) || 0,
@@ -1120,15 +1156,53 @@ function fetchClubRow(db, id, viewerId) {
     .first();
 }
 
+// A club is listed when it is public or when the viewer belongs to it.
+const CLUB_LIST_WHERE = `WHERE c.visibility = 'public' OR c.user_id = ? OR vm.status IS NOT NULL`;
+
 async function listClubs(request, db) {
   await ensureClubsSchema(db);
   const user = await currentUser(request, db);
   const viewerId = user ? user.id : 0;
   const { results } = await db
-    .prepare(`${CLUB_ROW_SELECT} ORDER BY c.created_at DESC, c.id DESC LIMIT 500`)
-    .bind(viewerId)
+    .prepare(`${CLUB_ROW_SELECT} ${CLUB_LIST_WHERE} ORDER BY c.created_at DESC, c.id DESC LIMIT 500`)
+    .bind(viewerId, viewerId)
     .all();
   return json(200, { clubs: (results || []).map((row) => mapClub(row, viewerId)) });
+}
+
+function sameInviteToken(a, b) {
+  const left = String(a || '');
+  const right = String(b || '');
+  if (!left || !right || left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff === 0;
+}
+
+// Members (and the owner) can see a private club; everyone else only with the
+// invite token the owner shared.
+function canViewClubRow(row, viewerId, invite) {
+  if (!row) return false;
+  if (row.visibility !== 'private') return true;
+  if (viewerId && Number(viewerId) === Number(row.user_id)) return true;
+  if (row.my_status) return true;
+  return sameInviteToken(invite, row.invite_token);
+}
+
+async function getClub(request, db, id) {
+  await ensureClubsSchema(db);
+  const user = await currentUser(request, db);
+  const viewerId = user ? user.id : 0;
+  const url = new URL(request.url);
+  const invite = cleanSingleLine(url.searchParams.get('invite'));
+  const row = await fetchClubRow(db, id, viewerId);
+  if (!canViewClubRow(row, viewerId, invite)) {
+    return fail(404, 'club_not_found', 'That club is private or no longer exists.');
+  }
+  const club = mapClub(row, viewerId);
+  const invited =
+    club.visibility === 'private' && !club.mine && club.myStatus !== 'active' && sameInviteToken(invite, row.invite_token);
+  return json(200, { club, invited: Boolean(invited) });
 }
 
 async function parseClubInput(body) {
@@ -1187,6 +1261,17 @@ async function parseClubInput(body) {
     return { error: { code: 'invalid_club_level', message: 'Choose one of the listed club levels.' } };
   }
 
+  // Missing input leaves the caller's default in place (public on create,
+  // unchanged on update) so older clients keep working.
+  const rawVisibility = cleanSingleLine(body.visibility).toLowerCase();
+  let visibility = '';
+  if (rawVisibility) {
+    if (rawVisibility !== 'public' && rawVisibility !== 'private') {
+      return { error: { code: 'invalid_visibility', message: 'Choose whether the club is public or private.' } };
+    }
+    visibility = rawVisibility;
+  }
+
   const schedule = cleanSingleLine(body.schedule);
   if (schedule.length > MAX_CLUB_SCHEDULE) {
     return { error: { code: 'invalid_schedule', message: `Keep the schedule to ${MAX_CLUB_SCHEDULE} characters or fewer.` } };
@@ -1202,7 +1287,7 @@ async function parseClubInput(body) {
     return { error: { code: 'invalid_blurb', message: `Keep the description to ${MAX_CLUB_BLURB} characters or fewer.` } };
   }
 
-  return { club: { name, mode, city, level, schedule, place, blurb } };
+  return { club: { name, mode, city, level, schedule, place, blurb, visibility } };
 }
 
 async function createClub(request, db) {
@@ -1213,6 +1298,9 @@ async function createClub(request, db) {
   const parsed = await parseClubInput(body);
   if (parsed.error) return fail(parsed.error.status || 400, parsed.error.code, parsed.error.message);
   const club = parsed.club;
+  // New clubs are public unless the creator picks private.
+  const visibility = club.visibility || 'public';
+  const inviteToken = newClubInviteToken();
 
   await ensureClubsSchema(db);
   const now = new Date().toISOString();
@@ -1220,10 +1308,23 @@ async function createClub(request, db) {
 
   await db
     .prepare(
-      `INSERT INTO clubs (id, user_id, name, mode, city, level, schedule, place, blurb, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO clubs (id, user_id, name, mode, city, level, schedule, place, blurb, visibility, invite_token, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .bind(id, user.id, club.name, club.mode, club.city || null, club.level, club.schedule, club.place, club.blurb, now)
+    .bind(
+      id,
+      user.id,
+      club.name,
+      club.mode,
+      club.city || null,
+      club.level,
+      club.schedule,
+      club.place,
+      club.blurb,
+      visibility,
+      inviteToken,
+      now
+    )
     .run();
   await db
     .prepare(
@@ -1242,7 +1343,10 @@ async function updateClub(request, db, id) {
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
 
   await ensureClubsSchema(db);
-  const existing = await db.prepare('SELECT id, user_id FROM clubs WHERE id = ?').bind(id).first();
+  const existing = await db
+    .prepare('SELECT id, user_id, visibility, invite_token FROM clubs WHERE id = ?')
+    .bind(id)
+    .first();
   if (!existing) return fail(404, 'club_not_found', 'That club no longer exists.');
   if (Number(existing.user_id) !== Number(user.id)) {
     return fail(403, 'forbidden', 'You can only edit your own clubs.');
@@ -1252,14 +1356,32 @@ async function updateClub(request, db, id) {
   const parsed = await parseClubInput(body);
   if (parsed.error) return fail(parsed.error.status || 400, parsed.error.code, parsed.error.message);
   const club = parsed.club;
+  const visibility = club.visibility || existing.visibility || 'public';
+  // Switching to private needs a token; keep the existing one so old share
+  // links keep working when the owner flips back and forth.
+  let inviteToken = existing.invite_token || '';
+  if (!inviteToken) inviteToken = newClubInviteToken();
 
   await db
     .prepare(
       `UPDATE clubs
-       SET name = ?, mode = ?, city = ?, level = ?, schedule = ?, place = ?, blurb = ?
+       SET name = ?, mode = ?, city = ?, level = ?, schedule = ?, place = ?, blurb = ?,
+           visibility = ?, invite_token = ?
        WHERE id = ? AND user_id = ?`
     )
-    .bind(club.name, club.mode, club.city || null, club.level, club.schedule, club.place, club.blurb, id, user.id)
+    .bind(
+      club.name,
+      club.mode,
+      club.city || null,
+      club.level,
+      club.schedule,
+      club.place,
+      club.blurb,
+      visibility,
+      inviteToken,
+      id,
+      user.id
+    )
     .run();
 
   const row = await fetchClubRow(db, id, user.id);
@@ -1401,7 +1523,10 @@ async function requestJoinClub(request, db, id) {
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
 
   await ensureClubsSchema(db);
-  const club = await db.prepare('SELECT id, user_id FROM clubs WHERE id = ?').bind(id).first();
+  const club = await db
+    .prepare('SELECT id, user_id, visibility, invite_token FROM clubs WHERE id = ?')
+    .bind(id)
+    .first();
   if (!club) return fail(404, 'club_not_found', 'That club no longer exists.');
   if (Number(club.user_id) === Number(user.id)) {
     return fail(400, 'already_owner', 'You already own this club.');
@@ -1423,8 +1548,25 @@ async function requestJoinClub(request, db, id) {
     });
   }
 
-  // Official sample clubs have no human moderator, so they approve instantly.
-  const autoApprove = OFFICIAL_CLUB_IDS.indexOf(id) !== -1;
+  // Private clubs are invite-only: the owner shares a link carrying the token.
+  const isPrivate = club.visibility === 'private';
+  const body = await readJson(request);
+  const invite = cleanSingleLine(body.invite);
+  let invited = false;
+  if (isPrivate) {
+    if (!sameInviteToken(invite, club.invite_token)) {
+      return fail(
+        403,
+        'invite_required',
+        'This is a private club. Ask the club owner for an invite link to join.'
+      );
+    }
+    invited = true;
+  }
+
+  // Official sample clubs have no human moderator, so they approve instantly;
+  // a private club's invite link already comes from the owner.
+  const autoApprove = invited || OFFICIAL_CLUB_IDS.indexOf(id) !== -1;
   const now = new Date().toISOString();
   try {
     await db
