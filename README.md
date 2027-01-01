@@ -22,7 +22,7 @@
 | HOME | 医生简介、Answers on file / Clubs / Services 实时统计、Latest answer 卡片、四个入口卡片、最新两条新闻 |
 | CLUBS | 示例/官方 club + 用户创建的 club；自己的 → 已加入的 → 其他，支持创建、加入审核、退出、成员与角色管理（owner/moderator/member） |
 | NEWS | 诊所时间、社区活动等示例新闻 |
-| SERVICES | 在线问诊、体检、营养与恢复计划、跑步损伤筛查 |
+| SERVICES | 世界文学（Cultivate Your Soul）、在线问诊、体检、营养与恢复计划、跑步损伤筛查、睡眠与压力辅导、比赛日准备、复跑评估 |
 | Q&A | 默认显示公开问题列表，点某条问题进入回答视图，`← All questions` 返回列表 |
 | 横幅 | 课本原图的横幅 + 可交互的提问框；提交问题会自动切到 Q&A 并显示回答 |
 
@@ -131,7 +131,7 @@ This document is the **user guide** (how to use the site).
 | HOME | Introduction, live Answers on file / Clubs / Services counts, a Latest answer card, four destination cards and the two most recent news items |
 | CLUBS | Sample/official clubs plus reader-created clubs; own → joined → others ordering, creation, join approval, leaving and member/role management (owner/moderator/member) |
 | NEWS | Sample clinic hours and community news |
-| SERVICES | Consultations, health checks, nutrition/recovery plans and running injury screening |
+| SERVICES | Cultivate Your Soul (world literature), consultations, health checks, nutrition/recovery plans, running injury screening, sleep and stress coaching, race-day preparation and return-to-running review |
 | Q&A | Shows the public question list first; opening a question switches to the answer view, and `← All questions` goes back |
 | Hero | Textbook banner image with a live question box; submitting switches to Q&A and shows the answer |
 
