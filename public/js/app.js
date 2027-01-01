@@ -506,6 +506,7 @@
   var guidelinesBody = $('#guidelines-body');
 
   var serviceIcons = {
+    book: '<path d="M4 5.5c2.5-.8 5.5-.6 8 1 2.5-1.6 5.5-1.8 8-1V19c-2.5-.8-5.5-.6-8 1-2.5-1.6-5.5-1.8-8-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 6.5V20" fill="none" stroke="currentColor" stroke-width="1.6"/>',
     chat: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 9h8M8 12h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
     heart: '<path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
     leaf: '<path d="M20 4c-8 0-14 4-14 11a5 5 0 0 0 5 5c7 0 9-6 9-16z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 20c1-6 4-9 8-11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',

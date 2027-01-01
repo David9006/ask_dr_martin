@@ -171,6 +171,12 @@ ADM.news = [
 
 ADM.services = [
   {
+    icon: 'book',
+    name: 'Cultivate Your Soul',
+    meta: 'World literature',
+    body: 'Cultivate your soul with literature from all over the world. Click to check them in details.'
+  },
+  {
     icon: 'chat',
     name: 'Online consultation',
     meta: '30 minutes · video call',
