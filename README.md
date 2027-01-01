@@ -18,11 +18,11 @@
 
 | 区域 | 能做什么 |
 | --- | --- |
-| 顶栏 | 五个标签页 **HOME / CLUBS / NEWS / SERVICES / Q&A**，支持鼠标、键盘 `←` `→` `Home` `End` 以及 `#qa` 这样的 hash 深链接；右侧是账户表单和 ⚙ User settings |
+| 顶栏 | 五个标签页 **HOME / CLUBS / NEWS / SERVICES / Q&A**，支持鼠标、键盘 `←` `→` `Home` `End` 以及 `#qa`、`#soul` 这样的 hash 深链接；右侧是账户表单和 ⚙ User settings |
 | HOME | 医生简介、Answers on file / Clubs / Services 实时统计、Latest answer 卡片、四个入口卡片、最新两条新闻 |
 | CLUBS | 示例/官方 club + 用户创建的 club；自己的 → 已加入的 → 其他，支持创建、加入审核、退出、成员与角色管理（owner/moderator/member） |
 | NEWS | 诊所时间、社区活动等示例新闻 |
-| SERVICES | 世界文学（Cultivate Your Soul）、在线问诊、体检、营养与恢复计划、跑步损伤筛查、睡眠与压力辅导、比赛日准备、复跑评估 |
+| SERVICES | 8 张服务卡片；点击 **Cultivate Your Soul** 进入世界文学页面（`#soul`），可添加包含 Title / Summary / Content 的条目，列表只显示题目与简介，点击条目进入 `#soul/<id>` 详情页查看完整内容；登录后条目共享给所有读者，未登录时保存在本机；其余为在线问诊、体检、营养与恢复计划、跑步损伤筛查、睡眠与压力辅导、比赛日准备、复跑评估 |
 | Q&A | 默认显示公开问题列表，点某条问题进入回答视图，`← All questions` 返回列表 |
 | 横幅 | 课本原图的横幅 + 可交互的提问框；提交问题会自动切到 Q&A 并显示回答 |
 
@@ -127,11 +127,11 @@ This document is the **user guide** (how to use the site).
 
 | Area | What it does |
 | --- | --- |
-| Header | Five tabs **HOME / CLUBS / NEWS / SERVICES / Q&A**, with mouse, keyboard `←` `→` `Home` `End` and hash deep links such as `#qa`; the account form and ⚙ User settings sit on the right |
+| Header | Five tabs **HOME / CLUBS / NEWS / SERVICES / Q&A**, with mouse, keyboard `←` `→` `Home` `End` and hash deep links such as `#qa` and `#soul`; the account form and ⚙ User settings sit on the right |
 | HOME | Introduction, live Answers on file / Clubs / Services counts, a Latest answer card, four destination cards and the two most recent news items |
 | CLUBS | Sample/official clubs plus reader-created clubs; own → joined → others ordering, creation, join approval, leaving and member/role management (owner/moderator/member) |
 | NEWS | Sample clinic hours and community news |
-| SERVICES | Cultivate Your Soul (world literature), consultations, health checks, nutrition/recovery plans, running injury screening, sleep and stress coaching, race-day preparation and return-to-running review |
+| SERVICES | Eight service cards; **Cultivate Your Soul** opens the world literature page (`#soul`) where readers add entries with Title / Summary / Content — the list shows only title and summary, and clicking an entry opens its detail page at `#soul/<id>`; signed-in entries are shared with everyone, signed-out entries stay in the browser. The remaining cards cover consultations, health checks, nutrition/recovery plans, running injury screening, sleep and stress coaching, race-day preparation and return-to-running review |
 | Q&A | Shows the public question list first; opening a question switches to the answer view, and `← All questions` goes back |
 | Hero | Textbook banner image with a live question box; submitting switches to Q&A and shows the answer |
 

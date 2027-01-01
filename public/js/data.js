@@ -174,7 +174,8 @@ ADM.services = [
     icon: 'book',
     name: 'Cultivate Your Soul',
     meta: 'World literature',
-    body: 'Cultivate your soul with literature from all over the world. Click to check them in details.'
+    body: 'Cultivate your soul with literature from all over the world.',
+    view: 'soul'
   },
   {
     icon: 'chat',

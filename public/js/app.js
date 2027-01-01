@@ -7,11 +7,13 @@
   var STORAGE = {
     history: 'adm.qa.history',
     guidelines: 'adm.qa.guidelines',
-    followups: 'adm.qa.followups'
+    followups: 'adm.qa.followups',
+    soulEntries: 'adm.soul.entries'
   };
   var MAX_HISTORY = 20;
   var MAX_CACHED_GUIDELINES = 50;
   var TAB_NAMES = ['home', 'clubs', 'news', 'services', 'qa'];
+  var SOUL_VIEW = 'soul';
   var SENSITIVE_QUERY_KEYS = /^(email|username|password|password2|currentpassword|newpassword|newpassword2|apikey)$/i;
 
   // A native form submit without method="post" can put credentials in the URL.
@@ -96,17 +98,61 @@
 
   var tabButtons = $$('.tab');
   var tabPanels = {};
+  var servicesView = $('#services-view');
+  var soulView = $('#soul-view');
 
   TAB_NAMES.forEach(function (name) {
     tabPanels[name] = $('#panel-' + name);
   });
 
+  function isViewName(name) {
+    return TAB_NAMES.indexOf(name) >= 0 || name === SOUL_VIEW;
+  }
+
+  function soulEntryIdFromHash() {
+    var hash = location.hash.replace(/^#/, '').trim();
+    if (hash.indexOf(SOUL_VIEW + '/') !== 0) return '';
+    var raw = hash.slice(SOUL_VIEW.length + 1);
+    if (!raw) return '';
+    try {
+      return decodeURIComponent(raw);
+    } catch (err) {
+      return raw;
+    }
+  }
+
   function tabFromHash() {
     var hash = location.hash.replace(/^#/, '').trim();
+    if (hash === SOUL_VIEW || hash.indexOf(SOUL_VIEW + '/') === 0) return SOUL_VIEW;
     return TAB_NAMES.indexOf(hash) >= 0 ? hash : 'home';
   }
 
+  function replaceHash(name) {
+    var hash = '#' + name;
+    if (location.hash === hash) return;
+    try {
+      window.history.replaceState(null, '', hash);
+    } catch (err) {
+      location.hash = hash;
+    }
+  }
+
+  function setSoulView(open) {
+    if (servicesView) servicesView.hidden = open;
+    if (soulView) soulView.hidden = !open;
+    if (open) showSoulPage();
+  }
+
   function activateTab(name, options) {
+    if (name === SOUL_VIEW) {
+      activateTab('services', { updateHash: false });
+      if (!options || options.updateHash !== false) replaceHash(SOUL_VIEW);
+      setSoulView(true);
+      if (options && options.focusPanel && soulView) {
+        soulView.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (TAB_NAMES.indexOf(name) < 0) name = 'home';
 
     tabButtons.forEach(function (btn) {
@@ -121,20 +167,12 @@
       if (panel) panel.hidden = key !== name;
     });
 
+    setSoulView(false);
     if (name === 'clubs') ensureClubLocation();
     if (name === 'home') fitLatestPreview();
     syncHeroPlaceholder();
 
-    if (!options || options.updateHash !== false) {
-      var hash = '#' + name;
-      if (location.hash !== hash) {
-        try {
-          window.history.replaceState(null, '', hash);
-        } catch (err) {
-          location.hash = hash;
-        }
-      }
-    }
+    if (!options || options.updateHash !== false) replaceHash(name);
 
     if (options && options.focusPanel && tabPanels[name]) {
       tabPanels[name].focus({ preventScroll: true });
@@ -165,6 +203,10 @@
 
   window.addEventListener('hashchange', function () {
     var hash = location.hash.replace(/^#/, '').trim();
+    if (hash === SOUL_VIEW || hash.indexOf(SOUL_VIEW + '/') === 0) {
+      activateTab(SOUL_VIEW, { updateHash: false });
+      return;
+    }
     if (TAB_NAMES.indexOf(hash) >= 0) activateTab(hash, { updateHash: false });
   });
 
@@ -347,6 +389,7 @@
     var signedIn = Boolean(user);
     authForm.hidden = signedIn;
     accountPanel.hidden = !signedIn;
+    renderSoulFormNote();
 
     // AI settings follow the account when signed in, the browser otherwise.
     ai.adoptAccountSettings();
@@ -362,6 +405,7 @@
       if (identityChanged) {
         loadFeed(true, { quiet: true });
         loadClubs();
+        loadSoulEntries();
       }
       renderClubInvitePanel();
       syncHeroPlaceholder();
@@ -375,6 +419,7 @@
     if (identityChanged) {
       loadFeed(true, { quiet: true });
       loadClubs();
+      loadSoulEntries();
     }
   }
 
@@ -501,6 +546,27 @@
   var clubInvite = { id: '', token: '', club: null, invited: false, busy: false };
   var newsList = $('#news-list');
   var servicesGrid = $('#services-grid');
+  var soulForm = $('#soul-form');
+  var soulEntryTitle = $('#soul-entry-title');
+  var soulEntrySummary = $('#soul-entry-summary');
+  var soulEntryContent = $('#soul-entry-content');
+  var soulFormNote = $('#soul-form-note');
+  var soulFormError = $('#soul-form-error');
+  var soulSubmit = $('#soul-submit');
+  var soulList = $('#soul-list');
+  var soulEmpty = $('#soul-empty');
+  var soulListView = $('#soul-list-view');
+  var soulEntryView = $('#soul-entry-view');
+  var soulEntryBack = $('#soul-entry-back');
+  var soulEntryDetailMeta = $('#soul-entry-detail-meta');
+  var soulEntryDetailTitle = $('#soul-entry-detail-title');
+  var soulEntryDetailSummary = $('#soul-entry-detail-summary');
+  var soulEntryDetailContent = $('#soul-entry-detail-content');
+  var soulEntries = [];
+  var soulLocalEntries = [];
+  var soulLoadRun = 0;
+  var soulEntriesLoading = false;
+  var soulBusy = false;
   var guidelinesTitle = $('#guidelines-title');
   var guidelinesLead = $('#guidelines-lead');
   var guidelinesBody = $('#guidelines-body');
@@ -1245,15 +1311,288 @@
     if (!servicesGrid) return;
     servicesGrid.innerHTML = ADM.services.map(function (service) {
       var icon = serviceIcons[service.icon] || serviceIcons.chat;
+      var inner =
+        '<span class="service-icon" aria-hidden="true"><svg viewBox="0 0 24 24">' + icon + '</svg></span>' +
+        '<h3>' + escapeHtml(service.name) + '</h3>' +
+        '<p class="item-meta">' + escapeHtml(service.meta) + '</p>' +
+        '<p>' + escapeHtml(service.body) + '</p>';
+      if (service.view === SOUL_VIEW) {
+        return '<a class="item service service-link" href="#' + SOUL_VIEW + '">' + inner + '</a>';
+      }
+      return '<article class="item service">' + inner + '</article>';
+    }).join('');
+  }
+
+  function currentSoulUser() {
+    return ADM.auth && typeof ADM.auth.getUser === 'function' ? ADM.auth.getUser() : null;
+  }
+
+  function renderSoulFormNote() {
+    if (!soulFormNote) return;
+    soulFormNote.textContent = currentSoulUser()
+      ? 'Your entry will be shared on this page for every reader.'
+      : 'Sign in to share your entry with every reader; signed-out entries stay in this browser.';
+  }
+
+  function soulSummaryFromContent(content) {
+    var text = String(content == null ? '' : content).replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+    if (text.length <= 180) return text;
+    var cut = text.slice(0, 179);
+    var space = cut.lastIndexOf(' ');
+    if (space > 120) cut = cut.slice(0, space);
+    return cut.replace(/[,;:.\s]+$/, '') + '…';
+  }
+
+  function normalizeSoulEntry(raw, localOnly) {
+    if (!raw || typeof raw !== 'object') return null;
+    var title = String(raw.title == null ? '' : raw.title).trim().slice(0, 120);
+    var content = String(raw.content == null ? '' : raw.content).trim().slice(0, 4000);
+    if (!title || !content) return null;
+    var summary = String(raw.summary == null ? '' : raw.summary).trim().slice(0, 300);
+    if (!summary) summary = soulSummaryFromContent(content);
+    return {
+      id: raw.id ? String(raw.id) : '',
+      title: title,
+      summary: summary,
+      content: content,
+      author: raw.author ? String(raw.author) : '',
+      mine: localOnly ? true : Boolean(raw.mine),
+      localOnly: Boolean(localOnly),
+      createdAt: raw.createdAt || new Date().toISOString()
+    };
+  }
+
+  function readSoulLocal() {
+    var stored = readJSON(STORAGE.soulEntries, []);
+    if (!Array.isArray(stored)) return [];
+    return stored.map(function (entry) {
+      return normalizeSoulEntry(entry, true);
+    }).filter(function (entry) {
+      return Boolean(entry && entry.id);
+    }).slice(0, 200);
+  }
+
+  function writeSoulLocal() {
+    writeJSON(STORAGE.soulEntries, soulLocalEntries.map(function (entry) {
+      return {
+        id: entry.id,
+        title: entry.title,
+        summary: entry.summary,
+        content: entry.content,
+        createdAt: entry.createdAt
+      };
+    }));
+  }
+
+  function sortedSoulEntries() {
+    return soulEntries.concat(soulLocalEntries).sort(function (left, right) {
+      var leftTime = new Date(left.createdAt).getTime() || 0;
+      var rightTime = new Date(right.createdAt).getTime() || 0;
+      return rightTime - leftTime;
+    });
+  }
+
+  function soulEntryMeta(entry) {
+    var meta = entry.localOnly
+      ? 'You · saved in this browser'
+      : (entry.mine ? 'You' : (entry.author || 'Reader'));
+    var date = formatDate(entry.createdAt, true);
+    if (date) meta += ' · ' + date;
+    return meta;
+  }
+
+  function renderSoulEntries() {
+    if (!soulList) return;
+    var entries = sortedSoulEntries();
+    if (soulEmpty) soulEmpty.hidden = entries.length > 0;
+    soulList.innerHTML = entries.map(function (entry) {
+      var href = '#soul/' + encodeURIComponent(entry.id);
       return (
-        '<article class="item service">' +
-          '<span class="service-icon" aria-hidden="true"><svg viewBox="0 0 24 24">' + icon + '</svg></span>' +
-          '<h3>' + escapeHtml(service.name) + '</h3>' +
-          '<p class="item-meta">' + escapeHtml(service.meta) + '</p>' +
-          '<p>' + escapeHtml(service.body) + '</p>' +
-        '</article>'
+        '<li class="soul-entry">' +
+          '<a class="soul-entry-link" href="' + escapeHtml(href) + '">' +
+            '<span class="soul-entry-head">' +
+              '<span class="soul-entry-title">' + escapeHtml(entry.title) + '</span>' +
+              '<span class="soul-entry-meta">' + escapeHtml(soulEntryMeta(entry)) + '</span>' +
+            '</span>' +
+            '<span class="soul-entry-summary">' + escapeHtml(entry.summary) + '</span>' +
+          '</a>' +
+        '</li>'
       );
     }).join('');
+  }
+
+  function renderSoulEntryDetail(entry) {
+    if (soulEntryDetailMeta) soulEntryDetailMeta.textContent = entry ? soulEntryMeta(entry) : '';
+    if (soulEntryDetailTitle) {
+      soulEntryDetailTitle.textContent = entry
+        ? entry.title
+        : (soulEntriesLoading ? 'Loading entry…' : 'Entry not found');
+    }
+    if (soulEntryDetailSummary) {
+      soulEntryDetailSummary.textContent = entry
+        ? entry.summary
+        : (soulEntriesLoading ? '' : 'This entry may have been removed, or it is not available on this device.');
+      soulEntryDetailSummary.hidden = !soulEntryDetailSummary.textContent;
+    }
+    if (soulEntryDetailContent) {
+      soulEntryDetailContent.textContent = entry ? entry.content : '';
+      soulEntryDetailContent.hidden = !soulEntryDetailContent.textContent;
+    }
+  }
+
+  function syncSoulEntryView() {
+    if (!soulListView || !soulEntryView) return;
+    var id = soulEntryIdFromHash();
+    if (!id) {
+      soulListView.hidden = false;
+      soulEntryView.hidden = true;
+      return;
+    }
+    soulListView.hidden = true;
+    soulEntryView.hidden = false;
+    var entry = sortedSoulEntries().filter(function (item) {
+      return item.id === id;
+    })[0] || null;
+    renderSoulEntryDetail(entry);
+  }
+
+  function setSoulError(message) {
+    if (!soulFormError) return;
+    soulFormError.textContent = message || '';
+    soulFormError.hidden = !message;
+  }
+
+  function setSoulBusy(busy) {
+    soulBusy = Boolean(busy);
+    if (soulSubmit) {
+      soulSubmit.disabled = soulBusy;
+      soulSubmit.textContent = soulBusy ? 'Adding…' : 'Add entry';
+    }
+  }
+
+  function clearSoulForm() {
+    if (!soulForm) return;
+    soulForm.reset();
+    setSoulError('');
+  }
+
+  function loadSoulEntries() {
+    if (!ADM.auth || typeof ADM.auth.listSoulEntries !== 'function') {
+      renderSoulEntries();
+      syncSoulEntryView();
+      return;
+    }
+    soulLoadRun += 1;
+    var run = soulLoadRun;
+    soulEntriesLoading = true;
+    syncSoulEntryView();
+    ADM.auth.listSoulEntries().then(function (list) {
+      if (run !== soulLoadRun) return;
+      soulEntriesLoading = false;
+      soulEntries = (Array.isArray(list) ? list : []).map(function (entry) {
+        return normalizeSoulEntry(entry, false);
+      }).filter(Boolean);
+      renderSoulEntries();
+      syncSoulEntryView();
+    }).catch(function () {
+      if (run !== soulLoadRun) return;
+      soulEntriesLoading = false;
+      renderSoulEntries();
+      syncSoulEntryView();
+    });
+  }
+
+  function showSoulPage() {
+    renderSoulFormNote();
+    renderSoulEntries();
+    syncSoulEntryView();
+    loadSoulEntries();
+  }
+
+  if (soulEntryBack) {
+    soulEntryBack.addEventListener('click', function () {
+      activateTab(SOUL_VIEW);
+    });
+  }
+
+  if (soulForm) {
+    soulForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (soulBusy) return;
+      var title = soulEntryTitle ? soulEntryTitle.value.trim() : '';
+      var summary = soulEntrySummary ? soulEntrySummary.value.trim() : '';
+      var content = soulEntryContent ? soulEntryContent.value.trim() : '';
+      setSoulError('');
+      if (!title) {
+        setSoulError('Enter a title for your entry.');
+        if (soulEntryTitle) soulEntryTitle.focus();
+        return;
+      }
+      if (title.length > 120) {
+        setSoulError('Keep the title to 120 characters or fewer.');
+        if (soulEntryTitle) soulEntryTitle.focus();
+        return;
+      }
+      if (!summary) {
+        setSoulError('Write a short summary for your entry.');
+        if (soulEntrySummary) soulEntrySummary.focus();
+        return;
+      }
+      if (summary.length > 300) {
+        setSoulError('Keep the summary to 300 characters or fewer.');
+        if (soulEntrySummary) soulEntrySummary.focus();
+        return;
+      }
+      if (!content) {
+        setSoulError('Write some content for your entry.');
+        if (soulEntryContent) soulEntryContent.focus();
+        return;
+      }
+      if (content.length > 4000) {
+        setSoulError('Keep the content to 4000 characters or fewer.');
+        if (soulEntryContent) soulEntryContent.focus();
+        return;
+      }
+
+      if (currentSoulUser()) {
+        setSoulBusy(true);
+        ADM.auth.createSoulEntry({ title: title, summary: summary, content: content }).then(function (entry) {
+          setSoulBusy(false);
+          var normalized = normalizeSoulEntry(entry, false);
+          if (normalized) {
+            normalized.mine = true;
+            normalized.author = normalized.author || currentSoulUser().username || '';
+            soulEntries = [normalized].concat(soulEntries.filter(function (item) {
+              return item.id !== normalized.id;
+            }));
+          }
+          clearSoulForm();
+          renderSoulEntries();
+          toast('Entry added.', 'success');
+        }).catch(function (err) {
+          setSoulBusy(false);
+          setSoulError(err && err.message ? err.message : 'Could not save your entry. Try again.');
+        });
+        return;
+      }
+
+      var localEntry = {
+        id: 'local-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+        title: title,
+        summary: summary,
+        content: content,
+        author: 'You',
+        mine: true,
+        localOnly: true,
+        createdAt: new Date().toISOString()
+      };
+      soulLocalEntries = [localEntry].concat(soulLocalEntries);
+      writeSoulLocal();
+      clearSoulForm();
+      renderSoulEntries();
+      toast('Entry added.', 'success');
+    });
   }
 
   function normalizeGuidelines(raw) {
@@ -3622,7 +3961,7 @@
     var target = event.target.closest('[data-goto]');
     if (!target) return;
     var name = target.getAttribute('data-goto');
-    if (TAB_NAMES.indexOf(name) < 0) return;
+    if (!isViewName(name)) return;
     activateTab(name);
     if (name === 'qa') showQAList(false);
   });
@@ -3965,6 +4304,9 @@
 
   /* ----------------------------------------------------------------- init */
 
+  soulLocalEntries = readSoulLocal();
+  renderSoulEntries();
+  renderSoulFormNote();
   renderClubs();
   renderNews();
   renderServices();

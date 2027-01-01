@@ -356,6 +356,18 @@
     });
   }
 
+  function listSoulEntries() {
+    return request('/api/soul-entries').then(function (payload) {
+      return payload.entries || [];
+    });
+  }
+
+  function createSoulEntry(entry) {
+    return request('/api/soul-entries', { method: 'POST', body: entry }).then(function (payload) {
+      return payload.entry || null;
+    });
+  }
+
   function resolveCity(city) {
     return request('/api/geo/geocode?city=' + encodeURIComponent(city)).then(function (payload) {
       return {
@@ -418,6 +430,8 @@
     removeClubMember: removeClubMember,
     reverseGeocode: reverseGeocode,
     resolveCity: resolveCity,
+    listSoulEntries: listSoulEntries,
+    createSoulEntry: createSoulEntry,
     getSettings: getSettings,
     saveSettings: saveSettings
   };

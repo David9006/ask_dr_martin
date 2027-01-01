@@ -74,6 +74,16 @@ CREATE TABLE IF NOT EXISTS club_members (
   PRIMARY KEY (club_id, user_id)
 );
 
+-- Entries added from Services > Cultivate Your Soul.
+CREATE TABLE IF NOT EXISTS soul_entries (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 -- One-off migration markers and small app-wide metadata.
 CREATE TABLE IF NOT EXISTS app_meta (
   key TEXT PRIMARY KEY,
@@ -89,3 +99,4 @@ CREATE INDEX IF NOT EXISTS clubs_created ON clubs (created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS clubs_invite_token ON clubs (invite_token) WHERE invite_token IS NOT NULL;
 CREATE INDEX IF NOT EXISTS club_members_user ON club_members (user_id, status);
 CREATE INDEX IF NOT EXISTS club_members_club ON club_members (club_id, status);
+CREATE INDEX IF NOT EXISTS soul_entries_created ON soul_entries (created_at DESC);
