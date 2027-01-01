@@ -352,6 +352,15 @@
           </div>
         </fieldset>
 
+        <div class="club-invite" id="club-invite-box" hidden>
+          <h3 class="club-invite-title">Invite link</h3>
+          <p class="form-hint">This club is private. Share this link with the people you want in it — anyone who opens the link can join.</p>
+          <div class="key-row">
+            <input id="club-invite-link" type="text" readonly spellcheck="false" aria-label="Private club invite link">
+            <button type="button" class="btn ghost small" id="club-invite-copy">Copy</button>
+          </div>
+        </div>
+
         <div class="form-row" id="club-city-row">
           <label for="club-city">City</label>
           <input id="club-city" name="city" type="text" maxlength="80" autocomplete="off" placeholder="e.g. London">
@@ -391,15 +400,6 @@
           <button type="submit" class="btn primary" id="club-submit">Create club</button>
         </div>
       </form>
-
-      <div class="club-invite" id="club-invite-box" hidden>
-        <h3 class="club-invite-title">Invite link</h3>
-        <p class="form-hint">This club is private. Share this link with the people you want in it — anyone who opens the link can join.</p>
-        <div class="key-row">
-          <input id="club-invite-link" type="text" readonly spellcheck="false" aria-label="Private club invite link">
-          <button type="button" class="btn ghost small" id="club-invite-copy">Copy</button>
-        </div>
-      </div>
     </div>
 
     <div class="settings-panel" id="club-panel-members" hidden>

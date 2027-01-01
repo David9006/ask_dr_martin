@@ -952,7 +952,7 @@ main {
 .club-invite {
   display: grid;
   gap: 8px;
-  margin-top: 18px;
+  margin: 0 0 14px;
   padding: 12px 14px;
   border: 1px solid #d8c7c7;
   border-radius: 8px;
