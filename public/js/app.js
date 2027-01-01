@@ -883,10 +883,12 @@
   }
 
   // Owners of a private club get the share link inside the settings dialog.
+  // The box follows the currently selected Public / Private option so it shows
+  // as soon as Private is chosen and disappears when Public is chosen.
   function syncClubInviteBox(club) {
     if (!clubInviteBox) return;
     var isOwner = Boolean(club && (club.mine || club.myRole === 'owner'));
-    var link = isOwner && club.visibility === 'private' ? buildClubInviteLink(club) : '';
+    var link = isOwner && currentClubVisibility() === 'private' ? buildClubInviteLink(club) : '';
     clubInviteBox.hidden = !link;
     if (clubInviteLinkInput) clubInviteLinkInput.value = link;
     if (clubInviteCopyButton) clubInviteCopyButton.disabled = !link;
@@ -1604,6 +1606,12 @@
     $$('input[name="club-mode"]', clubForm).forEach(function (input) {
       input.addEventListener('change', function () {
         syncClubModeFields();
+        setClubFormError('');
+      });
+    });
+    $$('input[name="club-visibility"]', clubForm).forEach(function (input) {
+      input.addEventListener('change', function () {
+        syncClubInviteBox(clubSettingsClubId ? clubById(clubSettingsClubId) : null);
         setClubFormError('');
       });
     });
