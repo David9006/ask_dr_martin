@@ -90,11 +90,9 @@ const SOUL_ENTRIES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS soul_entries (
   id TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
-  summary TEXT NOT NULL DEFAULT '',
   content TEXT NOT NULL,
   created_at TEXT NOT NULL
 )`;
-const SOUL_SUMMARY_COLUMN_SQL = "ALTER TABLE soul_entries ADD COLUMN summary TEXT NOT NULL DEFAULT ''";
 const SOUL_ENTRIES_INDEX_SQL = 'CREATE INDEX IF NOT EXISTS soul_entries_created ON soul_entries (created_at DESC)';
 let soulSchemaReady = false;
 const CLUB_CITY_MIGRATION_KEY = 'clubs.city.normalized.v1';
@@ -164,16 +162,6 @@ async function ensureTable(db, name, sql) {
 async function ensureSoulSchema(db) {
   if (soulSchemaReady) return;
   await ensureTable(db, 'soul_entries', SOUL_ENTRIES_TABLE_SQL);
-  try {
-    await db.prepare('SELECT summary FROM soul_entries LIMIT 1').first();
-  } catch (err) {
-    if (!/no such column/i.test(String(err && err.message))) throw err;
-    try {
-      await db.prepare(SOUL_SUMMARY_COLUMN_SQL).run();
-    } catch (alterErr) {
-      if (!/duplicate column/i.test(String(alterErr && alterErr.message))) throw alterErr;
-    }
-  }
   try {
     await db.prepare(SOUL_ENTRIES_INDEX_SQL).run();
   } catch (err) {
@@ -1948,14 +1936,12 @@ async function reverseGeocode(request) {
 /* ---------------------------------------------------------- soul entries */
 
 const MAX_SOUL_TITLE = 120;
-const MAX_SOUL_SUMMARY = 300;
 const MAX_SOUL_CONTENT = 4000;
 
 function mapSoulEntry(row, viewerId) {
   return {
     id: row.id,
     title: row.title,
-    summary: row.summary || '',
     content: row.content,
     author: row.username || '',
     mine: Boolean(viewerId && Number(viewerId) === Number(row.user_id)),
@@ -1969,7 +1955,7 @@ async function listSoulEntries(request, db) {
   const viewerId = user ? user.id : 0;
   const { results } = await db
     .prepare(
-      `SELECT e.id, e.user_id, e.title, e.summary, e.content, e.created_at, u.username
+      `SELECT e.id, e.user_id, e.title, e.content, e.created_at, u.username
        FROM soul_entries e
        JOIN users u ON u.id = e.user_id
        ORDER BY e.created_at DESC, e.id DESC
@@ -1985,16 +1971,11 @@ async function createSoulEntry(request, db) {
 
   const body = await readJson(request);
   const title = cleanSingleLine(body.title);
-  const summary = cleanMultiline(body.summary);
   const content = cleanMultiline(body.content);
 
-  if (!title) return fail(400, 'invalid_soul_title', 'Enter a title for your entry.');
+  if (!title) return fail(400, 'invalid_soul_title', 'Enter a tag for your entry.');
   if (title.length > MAX_SOUL_TITLE) {
-    return fail(400, 'invalid_soul_title', `Keep the title to ${MAX_SOUL_TITLE} characters or fewer.`);
-  }
-  if (!summary) return fail(400, 'invalid_soul_summary', 'Write a short summary for your entry.');
-  if (summary.length > MAX_SOUL_SUMMARY) {
-    return fail(400, 'invalid_soul_summary', `Keep the summary to ${MAX_SOUL_SUMMARY} characters or fewer.`);
+    return fail(400, 'invalid_soul_title', `Keep the tag to ${MAX_SOUL_TITLE} characters or fewer.`);
   }
   if (!content) return fail(400, 'invalid_soul_content', 'Write some content for your entry.');
   if (content.length > MAX_SOUL_CONTENT) {
@@ -2005,17 +1986,14 @@ async function createSoulEntry(request, db) {
   const now = new Date().toISOString();
   const id = `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   await db
-    .prepare(
-      'INSERT INTO soul_entries (id, user_id, title, summary, content, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    )
-    .bind(id, user.id, title, summary, content, now)
+    .prepare('INSERT INTO soul_entries (id, user_id, title, content, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, user.id, title, content, now)
     .run();
 
   return json(201, {
     entry: {
       id,
       title,
-      summary,
       content,
       author: user.username,
       mine: true,

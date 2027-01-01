@@ -198,54 +198,33 @@
     </div>
 
     <div class="card panel-card" id="soul-view" hidden>
-      <div id="soul-list-view">
-        <div class="panel-head">
-          <div>
-            <h2 id="soul-title">Cultivate Your Soul</h2>
-            <p class="panel-lead">Cultivate your soul with literature from all over the world.</p>
-          </div>
-          <button class="btn ghost" type="button" data-goto="services"><span aria-hidden="true">←</span> All services</button>
+      <div class="panel-head">
+        <div>
+          <h2 id="soul-title">Cultivate Your Soul</h2>
+          <p class="panel-lead">Cultivate your soul with literature from all over the world.</p>
         </div>
-
-        <section class="soul-compose" aria-labelledby="soul-add-title">
-          <h3 id="soul-add-title">Add an entry</h3>
-          <form id="soul-form" method="post" novalidate>
-            <div class="form-row">
-              <label for="soul-entry-title">Title</label>
-              <input id="soul-entry-title" name="title" type="text" maxlength="120" autocomplete="off" placeholder="e.g. A line worth keeping">
-            </div>
-            <div class="form-row">
-              <label for="soul-entry-summary">Summary</label>
-              <textarea id="soul-entry-summary" name="summary" rows="2" maxlength="300" placeholder="A short introduction shown in the entry list."></textarea>
-            </div>
-            <div class="form-row">
-              <label for="soul-entry-content">Content</label>
-              <textarea id="soul-entry-content" name="content" rows="6" maxlength="4000" placeholder="Share the passage, book or thought you want to add."></textarea>
-            </div>
-            <p class="form-hint" id="soul-form-note"></p>
-            <p class="form-error" id="soul-form-error" role="alert" hidden></p>
-            <div class="soul-form-actions">
-              <button class="btn primary" type="submit" id="soul-submit">Add entry</button>
-            </div>
-          </form>
-        </section>
-
-        <section class="soul-entries" aria-labelledby="soul-entries-title">
-          <h3 id="soul-entries-title">Entries</h3>
-          <p class="soul-empty" id="soul-empty">No entries yet. Add the first one above.</p>
-          <ul class="soul-list" id="soul-list"></ul>
-        </section>
+        <button class="btn ghost" type="button" data-goto="services"><span aria-hidden="true">←</span> All services</button>
       </div>
 
-      <div id="soul-entry-view" hidden>
-        <button class="qa-back" type="button" id="soul-entry-back"><span aria-hidden="true">←</span> All entries</button>
-        <article class="soul-entry-detail" aria-live="polite">
-          <p class="soul-entry-detail-meta" id="soul-entry-detail-meta"></p>
-          <h2 id="soul-entry-detail-title"></h2>
-          <p class="soul-entry-detail-summary" id="soul-entry-detail-summary"></p>
-          <div class="soul-entry-detail-content" id="soul-entry-detail-content"></div>
-        </article>
+      <div class="soul-toolbar">
+        <form class="soul-search" id="soul-search" role="search" novalidate>
+          <span class="search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false">
+              <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/>
+              <path d="M15.5 15.5 21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <label class="visually-hidden" for="soul-search-input">Search entries</label>
+          <input id="soul-search-input" type="search" placeholder="Search entries ..." autocomplete="off">
+        </form>
+        <button class="btn primary" type="button" id="open-soul-entry">Add entry</button>
       </div>
+
+      <section class="soul-entries" aria-labelledby="soul-entries-title">
+        <h3 id="soul-entries-title">Entries</h3>
+        <p class="soul-empty" id="soul-empty">No entries yet. Use Add entry to create the first one.</p>
+        <ul class="soul-list" id="soul-list"></ul>
+      </section>
     </div>
   </section>
 
@@ -489,6 +468,31 @@
       <button class="btn ghost" type="button" data-close-modal id="cancel-delete">Cancel</button>
       <button class="btn danger" type="button" id="confirm-delete">Delete question</button>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="soul-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="soul-modal-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close add entry dialog">&times;</button>
+    <h2 id="soul-modal-title">Add an entry</h2>
+    <p class="modal-lead">Add a tag and some content to share on the Cultivate Your Soul page.</p>
+    <form id="soul-form" method="post" novalidate>
+      <div class="form-row">
+        <label for="soul-entry-title">Tag</label>
+        <input id="soul-entry-title" name="tag" type="text" maxlength="120" autocomplete="off" placeholder="e.g. Poetry">
+      </div>
+      <div class="form-row">
+        <label for="soul-entry-content">Content</label>
+        <textarea id="soul-entry-content" name="content" rows="4" maxlength="4000" placeholder="Share the passage, book or thought you want to add."></textarea>
+      </div>
+      <p class="form-hint" id="soul-form-note"></p>
+      <p class="form-error" id="soul-form-error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-close-modal>Cancel</button>
+        <button class="btn primary" type="submit" id="soul-submit">Add entry</button>
+      </div>
+    </form>
   </div>
 </div>
 

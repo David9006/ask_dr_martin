@@ -109,22 +109,9 @@
     return TAB_NAMES.indexOf(name) >= 0 || name === SOUL_VIEW;
   }
 
-  function soulEntryIdFromHash() {
-    var hash = location.hash.replace(/^#/, '').trim();
-    if (hash.indexOf(SOUL_VIEW + '/') !== 0) return '';
-    var raw = hash.slice(SOUL_VIEW.length + 1);
-    if (!raw) return '';
-    try {
-      return decodeURIComponent(raw);
-    } catch (err) {
-      return raw;
-    }
-  }
-
   function tabFromHash() {
     var hash = location.hash.replace(/^#/, '').trim();
-    if (hash === SOUL_VIEW || hash.indexOf(SOUL_VIEW + '/') === 0) return SOUL_VIEW;
-    return TAB_NAMES.indexOf(hash) >= 0 ? hash : 'home';
+    return isViewName(hash) ? hash : 'home';
   }
 
   function replaceHash(name) {
@@ -146,8 +133,8 @@
   function activateTab(name, options) {
     if (name === SOUL_VIEW) {
       activateTab('services', { updateHash: false });
-      if (!options || options.updateHash !== false) replaceHash(SOUL_VIEW);
       setSoulView(true);
+      if (!options || options.updateHash !== false) replaceHash(SOUL_VIEW);
       if (options && options.focusPanel && soulView) {
         soulView.focus({ preventScroll: true });
       }
@@ -203,11 +190,7 @@
 
   window.addEventListener('hashchange', function () {
     var hash = location.hash.replace(/^#/, '').trim();
-    if (hash === SOUL_VIEW || hash.indexOf(SOUL_VIEW + '/') === 0) {
-      activateTab(SOUL_VIEW, { updateHash: false });
-      return;
-    }
-    if (TAB_NAMES.indexOf(hash) >= 0) activateTab(hash, { updateHash: false });
+    if (isViewName(hash)) activateTab(hash, { updateHash: false });
   });
 
   /* ---------------------------------------------------------------- auth */
@@ -547,26 +530,22 @@
   var newsList = $('#news-list');
   var servicesGrid = $('#services-grid');
   var soulForm = $('#soul-form');
+  var soulModal = $('#soul-modal');
+  var soulOpenButton = $('#open-soul-entry');
+  var soulSearchForm = $('#soul-search');
+  var soulSearchInput = $('#soul-search-input');
   var soulEntryTitle = $('#soul-entry-title');
-  var soulEntrySummary = $('#soul-entry-summary');
   var soulEntryContent = $('#soul-entry-content');
   var soulFormNote = $('#soul-form-note');
   var soulFormError = $('#soul-form-error');
   var soulSubmit = $('#soul-submit');
   var soulList = $('#soul-list');
   var soulEmpty = $('#soul-empty');
-  var soulListView = $('#soul-list-view');
-  var soulEntryView = $('#soul-entry-view');
-  var soulEntryBack = $('#soul-entry-back');
-  var soulEntryDetailMeta = $('#soul-entry-detail-meta');
-  var soulEntryDetailTitle = $('#soul-entry-detail-title');
-  var soulEntryDetailSummary = $('#soul-entry-detail-summary');
-  var soulEntryDetailContent = $('#soul-entry-detail-content');
   var soulEntries = [];
   var soulLocalEntries = [];
   var soulLoadRun = 0;
-  var soulEntriesLoading = false;
   var soulBusy = false;
+  var soulQuery = '';
   var guidelinesTitle = $('#guidelines-title');
   var guidelinesLead = $('#guidelines-lead');
   var guidelinesBody = $('#guidelines-body');
@@ -1334,27 +1313,14 @@
       : 'Sign in to share your entry with every reader; signed-out entries stay in this browser.';
   }
 
-  function soulSummaryFromContent(content) {
-    var text = String(content == null ? '' : content).replace(/\s+/g, ' ').trim();
-    if (!text) return '';
-    if (text.length <= 180) return text;
-    var cut = text.slice(0, 179);
-    var space = cut.lastIndexOf(' ');
-    if (space > 120) cut = cut.slice(0, space);
-    return cut.replace(/[,;:.\s]+$/, '') + '…';
-  }
-
   function normalizeSoulEntry(raw, localOnly) {
     if (!raw || typeof raw !== 'object') return null;
     var title = String(raw.title == null ? '' : raw.title).trim().slice(0, 120);
     var content = String(raw.content == null ? '' : raw.content).trim().slice(0, 4000);
     if (!title || !content) return null;
-    var summary = String(raw.summary == null ? '' : raw.summary).trim().slice(0, 300);
-    if (!summary) summary = soulSummaryFromContent(content);
     return {
       id: raw.id ? String(raw.id) : '',
       title: title,
-      summary: summary,
       content: content,
       author: raw.author ? String(raw.author) : '',
       mine: localOnly ? true : Boolean(raw.mine),
@@ -1378,83 +1344,48 @@
       return {
         id: entry.id,
         title: entry.title,
-        summary: entry.summary,
         content: entry.content,
         createdAt: entry.createdAt
       };
     }));
   }
 
-  function sortedSoulEntries() {
-    return soulEntries.concat(soulLocalEntries).sort(function (left, right) {
+  function renderSoulEntries() {
+    if (!soulList) return;
+    var entries = soulEntries.concat(soulLocalEntries).sort(function (left, right) {
       var leftTime = new Date(left.createdAt).getTime() || 0;
       var rightTime = new Date(right.createdAt).getTime() || 0;
       return rightTime - leftTime;
     });
-  }
-
-  function soulEntryMeta(entry) {
-    var meta = entry.localOnly
-      ? 'You · saved in this browser'
-      : (entry.mine ? 'You' : (entry.author || 'Reader'));
-    var date = formatDate(entry.createdAt, true);
-    if (date) meta += ' · ' + date;
-    return meta;
-  }
-
-  function renderSoulEntries() {
-    if (!soulList) return;
-    var entries = sortedSoulEntries();
-    if (soulEmpty) soulEmpty.hidden = entries.length > 0;
-    soulList.innerHTML = entries.map(function (entry) {
-      var href = '#soul/' + encodeURIComponent(entry.id);
+    var query = soulQuery.trim().toLowerCase();
+    var visible = query
+      ? entries.filter(function (entry) {
+          return entry.title.toLowerCase().indexOf(query) >= 0 ||
+            entry.content.toLowerCase().indexOf(query) >= 0;
+        })
+      : entries;
+    if (soulEmpty) {
+      soulEmpty.hidden = visible.length > 0;
+      soulEmpty.textContent = entries.length
+        ? 'No entries match your search.'
+        : 'No entries yet. Use Add entry to create the first one.';
+    }
+    soulList.innerHTML = visible.map(function (entry) {
+      var meta = entry.localOnly
+        ? 'You · saved in this browser'
+        : (entry.mine ? 'You' : (entry.author || 'Reader'));
+      var date = formatDate(entry.createdAt, true);
+      if (date) meta += ' · ' + date;
       return (
         '<li class="soul-entry">' +
-          '<a class="soul-entry-link" href="' + escapeHtml(href) + '">' +
-            '<span class="soul-entry-head">' +
-              '<span class="soul-entry-title">' + escapeHtml(entry.title) + '</span>' +
-              '<span class="soul-entry-meta">' + escapeHtml(soulEntryMeta(entry)) + '</span>' +
-            '</span>' +
-            '<span class="soul-entry-summary">' + escapeHtml(entry.summary) + '</span>' +
-          '</a>' +
+          '<div class="soul-entry-head">' +
+            '<h4 class="soul-entry-tag">' + escapeHtml(entry.title) + '</h4>' +
+            '<span class="soul-entry-meta">' + escapeHtml(meta) + '</span>' +
+          '</div>' +
+          '<p class="soul-entry-content">' + escapeHtml(entry.content) + '</p>' +
         '</li>'
       );
     }).join('');
-  }
-
-  function renderSoulEntryDetail(entry) {
-    if (soulEntryDetailMeta) soulEntryDetailMeta.textContent = entry ? soulEntryMeta(entry) : '';
-    if (soulEntryDetailTitle) {
-      soulEntryDetailTitle.textContent = entry
-        ? entry.title
-        : (soulEntriesLoading ? 'Loading entry…' : 'Entry not found');
-    }
-    if (soulEntryDetailSummary) {
-      soulEntryDetailSummary.textContent = entry
-        ? entry.summary
-        : (soulEntriesLoading ? '' : 'This entry may have been removed, or it is not available on this device.');
-      soulEntryDetailSummary.hidden = !soulEntryDetailSummary.textContent;
-    }
-    if (soulEntryDetailContent) {
-      soulEntryDetailContent.textContent = entry ? entry.content : '';
-      soulEntryDetailContent.hidden = !soulEntryDetailContent.textContent;
-    }
-  }
-
-  function syncSoulEntryView() {
-    if (!soulListView || !soulEntryView) return;
-    var id = soulEntryIdFromHash();
-    if (!id) {
-      soulListView.hidden = false;
-      soulEntryView.hidden = true;
-      return;
-    }
-    soulListView.hidden = true;
-    soulEntryView.hidden = false;
-    var entry = sortedSoulEntries().filter(function (item) {
-      return item.id === id;
-    })[0] || null;
-    renderSoulEntryDetail(entry);
   }
 
   function setSoulError(message) {
@@ -1477,43 +1408,57 @@
     setSoulError('');
   }
 
+  function openSoulModal() {
+    clearSoulForm();
+    renderSoulFormNote();
+    openModal(soulModal);
+  }
+
+  function resetSoulSearch() {
+    soulQuery = '';
+    if (soulSearchInput) soulSearchInput.value = '';
+  }
+
+  if (soulOpenButton) {
+    soulOpenButton.addEventListener('click', openSoulModal);
+  }
+
+  if (soulSearchForm) {
+    soulSearchForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+    });
+  }
+
+  if (soulSearchInput) {
+    soulSearchInput.addEventListener('input', function () {
+      soulQuery = soulSearchInput.value;
+      renderSoulEntries();
+    });
+  }
+
   function loadSoulEntries() {
     if (!ADM.auth || typeof ADM.auth.listSoulEntries !== 'function') {
       renderSoulEntries();
-      syncSoulEntryView();
       return;
     }
     soulLoadRun += 1;
     var run = soulLoadRun;
-    soulEntriesLoading = true;
-    syncSoulEntryView();
     ADM.auth.listSoulEntries().then(function (list) {
       if (run !== soulLoadRun) return;
-      soulEntriesLoading = false;
       soulEntries = (Array.isArray(list) ? list : []).map(function (entry) {
         return normalizeSoulEntry(entry, false);
       }).filter(Boolean);
       renderSoulEntries();
-      syncSoulEntryView();
     }).catch(function () {
       if (run !== soulLoadRun) return;
-      soulEntriesLoading = false;
       renderSoulEntries();
-      syncSoulEntryView();
     });
   }
 
   function showSoulPage() {
     renderSoulFormNote();
     renderSoulEntries();
-    syncSoulEntryView();
     loadSoulEntries();
-  }
-
-  if (soulEntryBack) {
-    soulEntryBack.addEventListener('click', function () {
-      activateTab(SOUL_VIEW);
-    });
   }
 
   if (soulForm) {
@@ -1521,27 +1466,16 @@
       event.preventDefault();
       if (soulBusy) return;
       var title = soulEntryTitle ? soulEntryTitle.value.trim() : '';
-      var summary = soulEntrySummary ? soulEntrySummary.value.trim() : '';
       var content = soulEntryContent ? soulEntryContent.value.trim() : '';
       setSoulError('');
       if (!title) {
-        setSoulError('Enter a title for your entry.');
+        setSoulError('Enter a tag for your entry.');
         if (soulEntryTitle) soulEntryTitle.focus();
         return;
       }
       if (title.length > 120) {
-        setSoulError('Keep the title to 120 characters or fewer.');
+        setSoulError('Keep the tag to 120 characters or fewer.');
         if (soulEntryTitle) soulEntryTitle.focus();
-        return;
-      }
-      if (!summary) {
-        setSoulError('Write a short summary for your entry.');
-        if (soulEntrySummary) soulEntrySummary.focus();
-        return;
-      }
-      if (summary.length > 300) {
-        setSoulError('Keep the summary to 300 characters or fewer.');
-        if (soulEntrySummary) soulEntrySummary.focus();
         return;
       }
       if (!content) {
@@ -1557,7 +1491,7 @@
 
       if (currentSoulUser()) {
         setSoulBusy(true);
-        ADM.auth.createSoulEntry({ title: title, summary: summary, content: content }).then(function (entry) {
+        ADM.auth.createSoulEntry({ title: title, content: content }).then(function (entry) {
           setSoulBusy(false);
           var normalized = normalizeSoulEntry(entry, false);
           if (normalized) {
@@ -1568,6 +1502,8 @@
             }));
           }
           clearSoulForm();
+          resetSoulSearch();
+          closeModal(soulModal);
           renderSoulEntries();
           toast('Entry added.', 'success');
         }).catch(function (err) {
@@ -1580,7 +1516,6 @@
       var localEntry = {
         id: 'local-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
         title: title,
-        summary: summary,
         content: content,
         author: 'You',
         mine: true,
@@ -1590,6 +1525,8 @@
       soulLocalEntries = [localEntry].concat(soulLocalEntries);
       writeSoulLocal();
       clearSoulForm();
+      resetSoulSearch();
+      closeModal(soulModal);
       renderSoulEntries();
       toast('Entry added.', 'success');
     });
