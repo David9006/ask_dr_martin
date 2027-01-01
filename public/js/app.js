@@ -1601,7 +1601,7 @@
     var signedIn = Boolean(ADM.auth.getUser());
     hintEl.textContent = signedIn
       ? 'Saved to your account and encrypted at rest, so it follows you to any browser you sign in from. The key is sent only to the endpoint below when you ask a question.'
-      : 'Saved in this browser only. Sign in to keep these settings on your account instead, encrypted at rest. The key is sent only to the endpoint below.';
+      : 'Saved in this browser only; the API key is encrypted at rest when browser crypto is available. Sign in to keep these settings on your account instead. The key is sent only to the endpoint below.';
   }
 
   function setAccountFormError(message) {
@@ -1651,9 +1651,7 @@
     openModal(settingsModal);
     if (target === 'ai' && baseInput) baseInput.focus();
     else if (target === 'account' && signedIn && accountUsernameInput) accountUsernameInput.focus();
-    if (signedIn) {
-      ai.whenReady().then(fillSettingsForm);
-    }
+    ai.whenReady().then(fillSettingsForm);
   }
 
   settingsTabs.forEach(function (tab, index) {

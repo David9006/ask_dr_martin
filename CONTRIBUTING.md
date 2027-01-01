@@ -179,7 +179,7 @@ npm run dev             # wrangler pages dev，终端会打印实际地址（默
 | key | 内容 |
 | --- | --- |
 | `adm.session` | 登录令牌与用户信息（30 天） |
-| `adm.ai.settings` | **仅未登录时**的 AI 设置；登录后上传到账号并清除 |
+| `adm.ai.settings` | **仅未登录时**的 AI 设置：`baseUrl`、`model` 和加密后的 API key（`sealed`，Web Crypto AES-GCM；加密密钥是 IndexedDB `adm-ai-keys` 中不可导出的 `CryptoKey`）；登录后上传到账号并清除。密钥只以密文写入 localStorage，旧版明文值会在页面加载时立即移除并迁移加密；浏览器不支持 Web Crypto/IndexedDB 时 key 只保留在页面内存中 |
 | `adm.qa.history` | 未登录时的本机问答（最多 20 条） |
 | `adm.qa.followups` | 未登录/本机追问，按根问题 id（含 `h-...` 本机历史与 `seed-running`）分组的数组，保存题面、回答、guidelines、重答次数和时间 |
 | `adm.api.base` | （可选）覆盖 API 地址；`window.ADM_API_BASE` 优先级更高 |
@@ -421,7 +421,7 @@ Passwords use PBKDF2-SHA256 with 100,000 iterations (WebCrypto). **Do not raise 
 | Key | Contents |
 | --- | --- |
 | `adm.session` | Login token and user (30 days) |
-| `adm.ai.settings` | AI settings **while signed out only**; uploaded to the account and removed on sign-in |
+| `adm.ai.settings` | AI settings **while signed out only**: `baseUrl`, `model` and the encrypted API key (`sealed`, Web Crypto AES-GCM with a non-extractable `CryptoKey` in the IndexedDB database `adm-ai-keys`); uploaded to the account and removed on sign-in. Only ciphertext is ever written to localStorage; legacy plaintext values are removed and migrated to encrypted storage as soon as the page loads, and when Web Crypto/IndexedDB are unavailable the key stays in page memory only |
 | `adm.qa.history` | Signed-out local Q&A history (up to 20) |
 | `adm.qa.followups` | Signed-out/local follow-ups grouped by root id (including `h-...` local history and `seed-running`), storing question, answer, guidelines, re-answer count and timestamp |
 | `adm.api.base` | (Optional) API origin override; `window.ADM_API_BASE` wins |

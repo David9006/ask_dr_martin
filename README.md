@@ -100,7 +100,7 @@ npm start
 | API key | 服务商提供的密钥 |
 
 - **已登录**：设置通过 `GET/POST /api/settings` 存在账号里，按账户隔离，换设备登录也会带过来；保存到账号后会清除本机副本。服务器会先用 `SETTINGS_KEY` 做 AES-256-GCM 加密再写进 D1。
-- **未登录**：只写入本机 `localStorage("adm.ai.settings")`。首次登录或注册时，如果账号里还没有设置，会把本机这份上传到账号并删除本机副本；如果账号已有设置则以账号为准。
+- **未登录**：设置保存在本机浏览器。`localStorage("adm.ai.settings")` 只保存 base URL、模型和加密后的 API key（Web Crypto AES-GCM，加密密钥是 IndexedDB 中不可导出的 `CryptoKey`），不会把 key 以明文写入 localStorage；浏览器不支持 Web Crypto / IndexedDB 时 key 仅保留在当前页面内存中。首次登录或注册时，如果账号里还没有设置，会把本机这份上传到账号并删除本机副本；如果账号已有设置则以账号为准。
 - 浏览器会**直接从页面请求你填写的 endpoint**，因此该服务必须允许来自本站的 **CORS** 请求；否则页面会提示网络错误。
 - 服务器会把 key 解密后只返回给已登录的本人（浏览器需要它直连服务商），传输走 HTTPS。没有配置 `SETTINGS_KEY` 时，密钥会以明文存进 D1；公开部署时请按贡献者指南配置好它。
 
@@ -208,7 +208,7 @@ Click the ⚙ button in the header to open **User settings**; the modal has two 
 | API key | Your provider key |
 
 - **Signed in**: settings are stored per account through `GET/POST /api/settings`, follow you across devices, and replace the local copy on save. The server encrypts the key with `SETTINGS_KEY` using AES-256-GCM before writing to D1.
-- **Signed out**: settings are written only to `localStorage("adm.ai.settings")`. On the first sign-in or sign-up, if the account has no settings yet, the local copy is uploaded and removed; otherwise the account's settings win.
+- **Signed out**: settings are kept in this browser. `localStorage("adm.ai.settings")` holds only the base URL, model and an encrypted API key (Web Crypto AES-GCM with a non-extractable `CryptoKey` stored in IndexedDB); the key is never written to localStorage as plaintext. When Web Crypto or IndexedDB is unavailable, the key is kept in memory for the current page only. On the first sign-in or sign-up, if the account has no settings yet, the local copy is uploaded and removed; otherwise the account's settings win.
 - The browser **calls your endpoint directly**, so that service must allow **CORS** from this page; otherwise you will see a network error.
 - The server decrypts the key only for the authenticated owner (the browser needs it to call the provider) over HTTPS. Without `SETTINGS_KEY` the key is stored as plaintext in D1; configure it before a public deployment.
 

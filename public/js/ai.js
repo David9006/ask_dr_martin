@@ -143,17 +143,203 @@
   AIError.prototype = Object.create(Error.prototype);
   AIError.prototype.constructor = AIError;
 
-  // Settings live on the account when the reader is signed in, and in
-  // localStorage otherwise. `scope` records which one is active so a signed-in
+  // Settings live on the account when the reader is signed in, and in browser
+  // storage otherwise. `scope` records which one is active so a signed-in
   // reader never reads another person's key off a shared device.
   var active = null;
   var scope = 'local';
   var pending = null;
+  var localLoaded = false;
+  var localSettings = normalize(null);
+  var legacyLocal = null;
+  var adoptRun = 0;
+
+  // Signed-out API keys are never written to localStorage as plain text. They
+  // are sealed with AES-GCM via Web Crypto using a non-extractable CryptoKey
+  // kept in IndexedDB; localStorage only stores the encrypted blob along with
+  // the non-sensitive base URL and model.
+  var KEY_DB_NAME = 'adm-ai-keys';
+  var KEY_STORE_NAME = 'keys';
+  var KEY_ENTRY_ID = 'settings';
+  var localKeyPromise = null;
+
+  function bytesToBase64(bytes) {
+    var binary = '';
+    for (var i = 0; i < bytes.length; i += 1) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
+  }
+
+  function base64ToBytes(value) {
+    var binary = atob(value);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  function secureCryptoAvailable() {
+    return Boolean(
+      window.crypto &&
+      window.crypto.subtle &&
+      window.indexedDB &&
+      typeof TextEncoder === 'function' &&
+      typeof TextDecoder === 'function'
+    );
+  }
+
+  function openKeyDb() {
+    return new Promise(function (resolve, reject) {
+      var request;
+      try {
+        request = window.indexedDB.open(KEY_DB_NAME, 1);
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      request.onupgradeneeded = function () {
+        var db = request.result;
+        if (!db.objectStoreNames.contains(KEY_STORE_NAME)) {
+          db.createObjectStore(KEY_STORE_NAME);
+        }
+      };
+      request.onsuccess = function () {
+        resolve(request.result);
+      };
+      request.onerror = function () {
+        reject(request.error || new Error('Could not open key storage.'));
+      };
+      request.onblocked = function () {
+        reject(new Error('Key storage is blocked.'));
+      };
+    });
+  }
+
+  function readStoredKey() {
+    return openKeyDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx;
+        var req;
+        try {
+          tx = db.transaction(KEY_STORE_NAME, 'readonly');
+          req = tx.objectStore(KEY_STORE_NAME).get(KEY_ENTRY_ID);
+        } catch (err) {
+          db.close();
+          reject(err);
+          return;
+        }
+        req.onsuccess = function () {
+          var key = req.result || null;
+          db.close();
+          resolve(key);
+        };
+        req.onerror = function () {
+          db.close();
+          reject(req.error || new Error('Could not read key storage.'));
+        };
+      });
+    });
+  }
+
+  function writeStoredKey(key) {
+    return openKeyDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx;
+        try {
+          tx = db.transaction(KEY_STORE_NAME, 'readwrite');
+          tx.objectStore(KEY_STORE_NAME).put(key, KEY_ENTRY_ID);
+        } catch (err) {
+          db.close();
+          reject(err);
+          return;
+        }
+        tx.oncomplete = function () {
+          db.close();
+          resolve(key);
+        };
+        tx.onerror = function () {
+          db.close();
+          reject(tx.error || new Error('Could not store key.'));
+        };
+        tx.onabort = function () {
+          db.close();
+          reject(tx.error || new Error('Could not store key.'));
+        };
+      });
+    });
+  }
+
+  function getLocalKey() {
+    if (localKeyPromise) return localKeyPromise;
+    if (!secureCryptoAvailable()) {
+      return Promise.reject(new Error('Secure browser crypto is unavailable.'));
+    }
+    localKeyPromise = readStoredKey().then(function (existing) {
+      if (existing && existing.type === 'secret' && existing.algorithm && existing.algorithm.name === 'AES-GCM') {
+        return existing;
+      }
+      return window.crypto.subtle.generateKey(
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      ).then(function (key) {
+        return writeStoredKey(key);
+      });
+    }).catch(function (err) {
+      localKeyPromise = null;
+      throw err;
+    });
+    return localKeyPromise;
+  }
+
+  function encryptLocalApiKey(apiKey) {
+    var value = String(apiKey || '');
+    if (!value || !secureCryptoAvailable()) return Promise.resolve(null);
+    return getLocalKey().then(function (key) {
+      var iv = new Uint8Array(12);
+      window.crypto.getRandomValues(iv);
+      return window.crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv: iv },
+        key,
+        new TextEncoder().encode(value)
+      ).then(function (encrypted) {
+        return {
+          v: 1,
+          iv: bytesToBase64(iv),
+          data: bytesToBase64(new Uint8Array(encrypted))
+        };
+      });
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  function decryptLocalApiKey(sealed) {
+    if (!sealed || sealed.v !== 1 || typeof sealed.iv !== 'string' || typeof sealed.data !== 'string') {
+      return Promise.resolve('');
+    }
+    if (!secureCryptoAvailable()) return Promise.resolve('');
+    return getLocalKey().then(function (key) {
+      return window.crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: base64ToBytes(sealed.iv) },
+        key,
+        base64ToBytes(sealed.data)
+      ).then(function (plain) {
+        return new TextDecoder().decode(plain);
+      });
+    }).catch(function () {
+      return '';
+    });
+  }
 
   function readStorage() {
     try {
       var raw = localStorage.getItem(SETTINGS_KEY);
-      return raw ? JSON.parse(raw) : null;
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
     } catch (err) {
       return null;
     }
@@ -168,12 +354,45 @@
     };
   }
 
-  function writeLocal(settings) {
+  function scrubLegacyStorage() {
+    var stored = readStorage();
+    if (!stored || !Object.prototype.hasOwnProperty.call(stored, 'apiKey')) return;
+    var baseUrl = typeof stored.baseUrl === 'string' && stored.baseUrl.trim()
+      ? stored.baseUrl.trim()
+      : DEFAULTS.baseUrl;
+    var model = typeof stored.model === 'string' && stored.model.trim()
+      ? stored.model.trim()
+      : DEFAULTS.model;
+    var legacyKey = typeof stored.apiKey === 'string' ? stored.apiKey : '';
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ baseUrl: baseUrl, model: model }));
     } catch (err) {
-      /* private modes: the in-memory copy still works for this page load */
+      try {
+        localStorage.removeItem(SETTINGS_KEY);
+      } catch (removeErr) {
+        /* storage unavailable */
+      }
     }
+    if (legacyKey) {
+      legacyLocal = { baseUrl: baseUrl, model: model, apiKey: legacyKey };
+    }
+  }
+  scrubLegacyStorage();
+
+  function writeLocal(settings) {
+    var safe = {
+      baseUrl: settings.baseUrl,
+      model: settings.model
+    };
+    return encryptLocalApiKey(settings.apiKey).then(function (sealed) {
+      if (sealed) safe.sealed = sealed;
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(safe));
+      } catch (err) {
+        /* private modes: the in-memory copy still works for this page load */
+      }
+      return settings;
+    });
   }
 
   function clearLocal() {
@@ -182,11 +401,44 @@
     } catch (err) {
       /* nothing to clear */
     }
+    localSettings = normalize(null);
   }
 
+  function loadLocalSettings() {
+    if (legacyLocal && legacyLocal.apiKey) {
+      var migrated = normalize(legacyLocal);
+      legacyLocal = null;
+      return writeLocal(migrated).then(function () {
+        return migrated;
+      });
+    }
+    var stored = readStorage();
+    var settings = normalize({
+      baseUrl: stored && stored.baseUrl,
+      model: stored && stored.model,
+      apiKey: ''
+    });
+    if (!stored || !stored.sealed) return Promise.resolve(settings);
+    return decryptLocalApiKey(stored.sealed).then(function (apiKey) {
+      settings.apiKey = apiKey || '';
+      return settings;
+    });
+  }
+
+  var localReady = loadLocalSettings().then(function (loaded) {
+    localLoaded = true;
+    localSettings = loaded;
+    if (scope === 'local' && !active) active = normalize(loaded);
+    return loaded;
+  }).catch(function () {
+    localLoaded = true;
+    localSettings = normalize(null);
+    if (scope === 'local' && !active) active = normalize(null);
+    return localSettings;
+  });
+
   function loadSettings() {
-    if (!active) active = normalize(readStorage());
-    return active;
+    return active || normalize(null);
   }
 
   function currentScope() {
@@ -196,8 +448,8 @@
   function useLocalSettings() {
     scope = 'local';
     pending = null;
-    active = normalize(readStorage());
-    return active;
+    active = localLoaded ? normalize(localSettings) : null;
+    return loadSettings();
   }
 
   function applyAccountSettings(remote) {
@@ -210,28 +462,43 @@
   // if the account has none yet, a key typed while signed out is adopted and the
   // local copy is removed so it does not leak to the next person on this device.
   function adoptAccountSettings() {
+    var run = ++adoptRun;
     if (!ADM.auth || !ADM.auth.getUser()) {
-      return Promise.resolve(useLocalSettings());
+      scope = 'local';
+      pending = null;
+      return localReady.then(function () {
+        if (run !== adoptRun || scope !== 'local') return loadSettings();
+        active = normalize(localSettings);
+        return active;
+      });
     }
 
     scope = 'account';
-    var local = normalize(readStorage());
-
+    var localTask = localReady.then(function () {
+      return normalize(localSettings);
+    });
     pending = ADM.auth.getSettings().then(function (remote) {
-      if (remote && (remote.apiKey || remote.baseUrl !== DEFAULTS.baseUrl || remote.model !== DEFAULTS.model)) {
-        clearLocal();
-        return applyAccountSettings(remote);
-      }
-      if (local.apiKey) {
-        return ADM.auth.saveSettings(local).then(function (saved) {
+      if (run !== adoptRun || scope !== 'account') return loadSettings();
+      return localTask.then(function (local) {
+        if (run !== adoptRun || scope !== 'account') return loadSettings();
+        if (remote && (remote.apiKey || remote.baseUrl !== DEFAULTS.baseUrl || remote.model !== DEFAULTS.model)) {
           clearLocal();
-          return applyAccountSettings(saved);
-        }).catch(function () {
-          return applyAccountSettings(null);
-        });
-      }
-      return applyAccountSettings(null);
+          return applyAccountSettings(remote);
+        }
+        if (local.apiKey) {
+          return ADM.auth.saveSettings(local).then(function (saved) {
+            if (run !== adoptRun || scope !== 'account') return loadSettings();
+            clearLocal();
+            return applyAccountSettings(saved);
+          }).catch(function () {
+            if (run !== adoptRun || scope !== 'account') return loadSettings();
+            return applyAccountSettings(null);
+          });
+        }
+        return applyAccountSettings(null);
+      });
     }).catch(function () {
+      if (run !== adoptRun || scope !== 'account') return loadSettings();
       return applyAccountSettings(null);
     });
 
@@ -244,27 +511,41 @@
         return loadSettings();
       });
     }
-    return Promise.resolve(loadSettings());
+    return localReady.then(function () {
+      if (scope === 'local' && !active) active = normalize(localSettings);
+      return loadSettings();
+    });
   }
 
   function saveSettings(patch) {
-    var next = normalize(loadSettings());
-    if (patch && typeof patch.baseUrl === 'string') next.baseUrl = patch.baseUrl.trim();
-    if (patch && typeof patch.model === 'string') next.model = patch.model.trim();
-    if (patch && typeof patch.apiKey === 'string') next.apiKey = patch.apiKey.trim();
-
-    if (scope === 'account' && ADM.auth && ADM.auth.getUser()) {
-      var previous = active;
-      active = next;
-      return ADM.auth.saveSettings(next).catch(function (err) {
-        active = previous;
-        throw new AuthSettingsError(err);
+    var ready = scope === 'account' && ADM.auth && ADM.auth.getUser()
+      ? whenReady()
+      : localReady.then(function () {
+        if (scope === 'local' && !active) active = normalize(localSettings);
+        return loadSettings();
       });
-    }
 
-    active = next;
-    writeLocal(next);
-    return Promise.resolve(next);
+    return ready.then(function (base) {
+      var next = normalize(base);
+      if (patch && typeof patch.baseUrl === 'string') next.baseUrl = patch.baseUrl.trim();
+      if (patch && typeof patch.model === 'string') next.model = patch.model.trim();
+      if (patch && typeof patch.apiKey === 'string') next.apiKey = patch.apiKey.trim();
+
+      if (scope === 'account' && ADM.auth && ADM.auth.getUser()) {
+        var previous = active;
+        active = next;
+        return ADM.auth.saveSettings(next).catch(function (err) {
+          active = previous;
+          throw new AuthSettingsError(err);
+        });
+      }
+
+      active = next;
+      localSettings = normalize(next);
+      return writeLocal(next).then(function () {
+        return next;
+      });
+    });
   }
 
   function AuthSettingsError(cause) {
