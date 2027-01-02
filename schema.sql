@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS club_members (
 
 -- In-app notifications shown from the bell icon in the header. The table is
 -- feature-agnostic: `kind` names the event and `details` is optional JSON that
--- tells the client what "View details" should open (NULL hides the button).
+-- tells the client what "Check details" should open (NULL shows a delete icon).
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

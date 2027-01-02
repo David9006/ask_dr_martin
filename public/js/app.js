@@ -592,9 +592,15 @@
           '<p class="notification-body">' + escapeHtml(item.body) + '</p>' +
           (notificationHasDetails(item)
             ? '<div class="notification-actions">' +
-                '<button class="btn primary small" type="button" data-notification-view="' + escapeHtml(item.id) + '">View details</button>' +
+                '<button class="btn primary small" type="button" data-notification-view="' + escapeHtml(item.id) + '">Check details</button>' +
               '</div>'
-            : '') +
+            : '<div class="notification-actions">' +
+                '<button class="notification-delete" type="button" data-notification-delete="' + escapeHtml(item.id) + '" aria-label="Delete notification" title="Delete notification">' +
+                  '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+                    '<path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12M10 11v5M14 11v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+                  '</svg>' +
+                '</button>' +
+              '</div>') +
         '</article>'
       );
     }).join('');
@@ -676,19 +682,21 @@
     return changed;
   }
 
-  function markNotificationRead(id) {
-    if (!setNotificationReadState(function (item) { return item.id === id; })) return;
-    renderNotifications();
-    ADM.auth.markNotificationRead(id).catch(function () {
-      loadNotifications({ announce: false });
-    });
-  }
-
   function markAllNotificationsRead() {
     if (!ADM.auth.getUser()) return;
     if (!setNotificationReadState(function () { return true; })) return;
     renderNotifications();
     ADM.auth.markAllNotificationsRead().catch(function () {
+      loadNotifications({ announce: false });
+    });
+  }
+
+  function deleteNotification(id) {
+    var before = notifications.length;
+    notifications = notifications.filter(function (item) { return item.id !== id; });
+    if (notifications.length === before) return;
+    renderNotifications();
+    ADM.auth.deleteNotification(id).catch(function () {
       loadNotifications({ announce: false });
     });
   }
@@ -746,10 +754,10 @@
   }
 
   function openNotification(item) {
-    if (!item) return;
-    if (!item.read) markNotificationRead(item.id);
+    if (!item || !notificationHasDetails(item)) return;
     setNotificationPanel(false);
-    if (notificationHasDetails(item)) openNotificationDetails(item);
+    deleteNotification(item.id);
+    openNotificationDetails(item);
   }
 
   if (notificationBell) {
@@ -767,6 +775,11 @@
 
   if (notificationList) {
     notificationList.addEventListener('click', function (event) {
+      var deleteButton = event.target.closest('[data-notification-delete]');
+      if (deleteButton) {
+        deleteNotification(deleteButton.dataset.notificationDelete);
+        return;
+      }
       var viewButton = event.target.closest('[data-notification-view]');
       if (!viewButton) return;
       var id = viewButton.dataset.notificationView;

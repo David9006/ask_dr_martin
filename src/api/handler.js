@@ -391,6 +391,8 @@ export async function handleApi(request, env, options = {}) {
       if (followUpsMatch) return await listFollowUps(request, db, followUpsMatch[1]);
     }
     if (request.method === 'DELETE') {
+      const notificationMatch = /^\/notifications\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (notificationMatch) return await deleteNotification(request, db, notificationMatch[1]);
       const membershipMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/membership$/.exec(path);
       if (membershipMatch) return await leaveClub(request, db, membershipMatch[1]);
       const memberMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members\/(\d+)$/.exec(path);
@@ -1840,6 +1842,17 @@ async function markAllNotificationsRead(request, db) {
     .bind(new Date().toISOString(), user.id)
     .run();
   return json(200, { ok: true });
+}
+
+async function deleteNotification(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+  await ensureNotificationSchema(db);
+  await db
+    .prepare('DELETE FROM notifications WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .run();
+  return json(200, { ok: true, id });
 }
 
 async function loadClubForManagement(db, clubId, user) {

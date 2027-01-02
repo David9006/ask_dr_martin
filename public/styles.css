@@ -269,6 +269,31 @@ body.modal-open {
   justify-content: flex-end;
 }
 
+.notification-delete {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #d6e3ea;
+  border-radius: 6px;
+  background: #fff;
+  color: #6c8594;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+
+.notification-delete svg {
+  width: 14px;
+  height: 14px;
+}
+
+.notification-delete:hover {
+  border-color: #e7b9b9;
+  background: #fdeeee;
+  color: #b23b3b;
+}
+
 .tabs {
   display: flex;
   align-items: flex-end;
