@@ -51,6 +51,15 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
     });
   }
+  function normalizeAccountRole(role) {
+    return role === 'owner' || role === 'admin' ? role : 'user';
+  }
+  function userNameHtml(username, role) {
+    var text = String(username == null ? '' : username);
+    if (!text) return '';
+    var normalized = normalizeAccountRole(role);
+    return '<span class="role-name role-' + normalized + '">' + escapeHtml(text) + '</span>';
+  }
   function readJSON(key, fallback) {
     try {
       var raw = localStorage.getItem(key);
@@ -368,8 +377,7 @@
   var appliedUserId;
 
   function accountRole(user) {
-    if (!user) return 'user';
-    return user.role === 'owner' || user.role === 'admin' ? user.role : 'user';
+    return normalizeAccountRole(user && user.role);
   }
 
   function applyAccountRoleName(user) {
@@ -743,7 +751,7 @@
         '<article class="item club-card' + (nearby ? ' is-nearby' : '') + (isOwner ? ' is-mine' : '') + (isJoined ? ' is-joined' : '') + '">' +
           '<div class="club-badges">' + badges.join('') + '</div>' +
           '<h3>' + escapeHtml(club.name) + '</h3>' +
-          (club.author ? '<p class="item-meta club-host">Hosted by ' + escapeHtml(club.author) + '</p>' : '') +
+          (club.author ? '<p class="item-meta club-host">Hosted by ' + (club.authorRole ? userNameHtml(club.author, club.authorRole) : escapeHtml(club.author)) + '</p>' : '') +
           '<dl class="meta">' +
             '<div><dt>When</dt><dd>' + escapeHtml(club.schedule || 'Flexible') + '</dd></div>' +
             '<div><dt>Where</dt><dd>' + escapeHtml(clubWhere(club)) + '</dd></div>' +
@@ -800,7 +808,7 @@
         '<span class="badge private">Private club</span>' +
         '<h3>' + escapeHtml(club.name) + '</h3>' +
       '</div>' +
-      (club.author ? '<p class="club-host">Hosted by ' + escapeHtml(club.author) + '</p>' : '') +
+      (club.author ? '<p class="club-host">Hosted by ' + (club.authorRole ? userNameHtml(club.author, club.authorRole) : escapeHtml(club.author)) + '</p>' : '') +
       '<dl class="meta">' +
         '<div><dt>When</dt><dd>' + escapeHtml(club.schedule || 'Flexible') + '</dd></div>' +
         '<div><dt>Where</dt><dd>' + escapeHtml(clubWhere(club)) + '</dd></div>' +
@@ -1145,7 +1153,7 @@
       if (pending.length) {
         html += '<ul class="member-list">' + pending.map(function (request) {
           return '<li class="member-item">' +
-            '<div class="member-who"><strong>' + escapeHtml(request.username) + '</strong>' +
+            '<div class="member-who"><strong>' + userNameHtml(request.username, request.accountRole) + '</strong>' +
               '<span class="member-you">Requested ' + escapeHtml(formatDate(request.requestedAt, true)) + '</span></div>' +
             '<div class="member-actions">' +
               '<button class="btn primary small" type="button" data-approve-member="' + request.userId + '">Approve</button>' +
@@ -1177,7 +1185,7 @@
             '</div>';
         }
         return '<li class="member-item">' +
-          '<div class="member-who"><strong>' + escapeHtml(member.username) + '</strong>' +
+          '<div class="member-who"><strong>' + userNameHtml(member.username, member.accountRole) + '</strong>' +
             (member.isSelf ? '<span class="member-you">(you)</span>' : '') +
             '<span class="member-role ' + role + '">' + roleLabel + '</span></div>' +
           controls +
@@ -1340,6 +1348,7 @@
       title: title,
       content: content,
       author: raw.author ? String(raw.author) : '',
+      authorRole: normalizeAccountRole(raw.authorRole),
       mine: Boolean(raw.mine),
       createdAt: raw.createdAt || new Date().toISOString()
     };
@@ -1372,9 +1381,9 @@
         : 'No entries yet. Use Add entry to create the first one.';
     }
     soulList.innerHTML = visible.map(function (entry) {
-      var meta = entry.mine ? 'You' : (entry.author || 'Reader');
+      var metaHtml = entry.mine ? 'You' : userNameHtml(entry.author || 'Reader', entry.authorRole);
       var date = formatDate(entry.createdAt, true);
-      if (date) meta += ' · ' + date;
+      if (date) metaHtml += ' · ' + escapeHtml(date);
       var actions = entry.mine
         ? '<div class="soul-entry-actions">' +
             '<button class="btn ghost small" type="button" data-edit-soul="' + escapeHtml(entry.id) + '">Edit</button>' +
@@ -1385,7 +1394,7 @@
         '<li class="soul-entry">' +
           '<div class="soul-entry-head">' +
             '<h4 class="soul-entry-tag">' + escapeHtml(entry.title) + '</h4>' +
-            '<span class="soul-entry-meta">' + escapeHtml(meta) + '</span>' +
+            '<span class="soul-entry-meta">' + metaHtml + '</span>' +
           '</div>' +
           '<p class="soul-entry-content">' + escapeHtml(entry.content) + '</p>' +
           actions +
@@ -1622,6 +1631,7 @@
         if (normalized) {
           normalized.mine = true;
           normalized.author = normalized.author || currentSoulUser().username || '';
+          normalized.authorRole = normalized.authorRole || accountRole(currentSoulUser());
           if (editingId) {
             soulEntries = soulEntries.map(function (item) {
               return item.id === editingId ? normalized : item;
@@ -2294,7 +2304,7 @@
       return (
         '<div class="admin-user">' +
           '<div class="admin-user-who">' +
-            '<span class="admin-user-name">' + escapeHtml(item.username || '') + '</span>' +
+            '<span class="admin-user-name">' + userNameHtml(item.username || '', role) + '</span>' +
             '<span class="admin-user-email">' + escapeHtml(item.email || '') + '</span>' +
           '</div>' +
           '<div class="admin-user-actions">' + actions + '</div>' +
@@ -2732,9 +2742,9 @@
     return escapeHtml(source);
   }
 
-  function answerHead(question, eyebrow) {
+  function answerHead(question, eyebrow, eyebrowHtml) {
     return (
-      '<p class="answer-eyebrow">' + escapeHtml(eyebrow) + '</p>' +
+      '<p class="answer-eyebrow">' + (eyebrowHtml || escapeHtml(eyebrow)) + '</p>' +
       '<h3 class="answer-question">' + formatQuestion(question) + '</h3>'
     );
   }
@@ -2842,7 +2852,9 @@
       question: opts.question || '',
       text: opts.text || '',
       eyebrow: opts.eyebrow || 'Dr. Martin answers',
+      eyebrowHtml: opts.eyebrowHtml || '',
       meta: opts.meta || '',
+      metaHtml: opts.metaHtml || '',
       guidelines: guidelines,
       canModify: canModify,
       localOnly: localOnly,
@@ -2876,6 +2888,9 @@
       question: followUp.question || '',
       text: followUp.answer || '',
       eyebrow: followUp.mine ? 'Your follow-up' : 'Follow-up · ' + (followUp.author || 'reader'),
+      eyebrowHtml: followUp.mine
+        ? ''
+        : escapeHtml('Follow-up · ') + userNameHtml(followUp.author || 'reader', followUp.authorRole),
       meta: 'Answered by Dr. Martin · ' + formatDate(followUp.createdAt),
       guidelines: guidelines,
       canModify: Boolean(followUp.mine),
@@ -2896,7 +2911,11 @@
     var classes = 'thread-entry ' + (entry.isFollowUp ? 'thread-followup' : 'thread-root') +
       (entry.busy ? ' is-busy' : '');
     var html = '<article class="' + classes + '" data-entry-key="' + escapeHtml(entry.key) + '">' +
-      answerHead(entry.question, entry.eyebrow || (entry.isFollowUp ? 'Your follow-up' : 'Dr. Martin answers'));
+      answerHead(
+        entry.question,
+        entry.eyebrow || (entry.isFollowUp ? 'Your follow-up' : 'Dr. Martin answers'),
+        entry.eyebrowHtml
+      );
     if (entry.busy) {
       html +=
         '<div class="typing" role="status">' +
@@ -2910,7 +2929,7 @@
     } else {
       html +=
         '<div class="answer-body">' + formatAnswer(entry.text) + '</div>' +
-        '<div class="answer-foot"><span>' + escapeHtml(entry.meta || '') + '</span>' +
+        '<div class="answer-foot"><span>' + (entry.metaHtml || escapeHtml(entry.meta || '')) + '</span>' +
           '<div class="answer-foot-actions">' +
             (entry.canModify ? reanswerButtonHtml(entry) : '') +
             (entry.canModify
@@ -3086,6 +3105,9 @@
       existingEntry.canModify = Boolean(followUp.mine);
       existingEntry.reanswersRemaining = remainingReanswers(followUp);
       existingEntry.eyebrow = followUp.mine ? 'Your follow-up' : 'Follow-up · ' + (followUp.author || 'reader');
+      existingEntry.eyebrowHtml = followUp.mine
+        ? ''
+        : escapeHtml('Follow-up · ') + userNameHtml(followUp.author || 'reader', followUp.authorRole);
       existingEntry.meta = 'Answered by Dr. Martin · ' + formatDate(followUp.createdAt);
       existingEntry.localOnly = false;
       return existingEntry;
@@ -3222,6 +3244,9 @@
         if (storedGuidelines) entry.guidelines = storedGuidelines;
         entry.meta = 'Answered by Dr. Martin · ' + formatDate(followUp.createdAt);
         entry.eyebrow = followUp.mine ? 'Your follow-up' : 'Follow-up · ' + (followUp.author || 'reader');
+        entry.eyebrowHtml = followUp.mine
+          ? ''
+          : escapeHtml('Follow-up · ') + userNameHtml(followUp.author || 'reader', followUp.authorRole);
         if (currentThread === thread) renderThread();
         if (!storedGuidelines && entry.guidelines) {
           persistGeneratedGuidelines(entry.id, false, entry.guidelines).then(function (stored) {
@@ -3880,11 +3905,15 @@
 
     var written = signedIn
       ? feed.items.map(function (entry) {
+        var meta = (entry.mine ? 'You' : entry.author) + ' · ' + formatDate(entry.createdAt);
         return {
           id: entry.id,
           question: entry.question,
           kind: 'question',
-          meta: (entry.mine ? 'You' : entry.author) + ' · ' + formatDate(entry.createdAt)
+          meta: meta,
+          metaHtml: entry.mine
+            ? escapeHtml(meta)
+            : userNameHtml(entry.author, entry.authorRole) + escapeHtml(' · ' + formatDate(entry.createdAt))
         };
       })
       : history.map(function (entry) {
@@ -3895,11 +3924,13 @@
           meta: 'Saved on this device · ' + formatDate(entry.at)
         };
       }).concat(feed.items.map(function (entry) {
+        var meta = entry.author + ' · ' + formatDate(entry.createdAt);
         return {
           id: entry.id,
           question: entry.question,
           kind: 'question',
-          meta: entry.author + ' · ' + formatDate(entry.createdAt)
+          meta: meta,
+          metaHtml: userNameHtml(entry.author, entry.authorRole) + escapeHtml(' · ' + formatDate(entry.createdAt))
         };
       }));
 
@@ -3916,7 +3947,7 @@
       return (
         '<li><button class="qa-item" type="button" data-qa-id="' + escapeHtml(item.id) + '" data-qa-kind="' + item.kind + '">' +
           '<span class="qa-item-question">' + formatQuestion(item.question) + '</span>' +
-          '<span class="qa-item-meta">' + escapeHtml(item.meta) + '</span>' +
+          '<span class="qa-item-meta">' + (item.metaHtml || escapeHtml(item.meta)) + '</span>' +
         '</button></li>'
       );
     }).join('');
@@ -4012,6 +4043,8 @@
         text: shared.answer,
         eyebrow: 'Latest from the Q&A',
         meta: 'Asked by ' + shared.author + ' · ' + formatDate(shared.createdAt),
+        metaHtml: escapeHtml('Asked by ') + userNameHtml(shared.author, shared.authorRole) +
+          escapeHtml(' · ' + formatDate(shared.createdAt)),
         id: shared.id,
         canDelete: shared.mine,
         reanswersRemaining: remainingReanswers(shared),
@@ -4113,7 +4146,7 @@
         '<p class="home-eyebrow">' + escapeHtml(item.eyebrow) + '</p>' +
         '<p class="home-side-question">' + formatQuestion(item.question) + '</p>' +
         '<p class="home-side-preview">' + escapeHtml(truncatePreview(source, 420)) + '</p>' +
-        '<span class="home-side-meta">' + escapeHtml(item.meta) + '</span>' +
+        '<span class="home-side-meta">' + (item.metaHtml || escapeHtml(item.meta)) + '</span>' +
         '<button class="btn ghost small" type="button" id="home-latest-read">Read the answer</button>';
       fitLatestPreview(source);
 
@@ -4125,7 +4158,9 @@
             question: item.question,
             text: item.text,
             eyebrow: item.eyebrow,
+            eyebrowHtml: item.eyebrowHtml,
             meta: item.meta,
+            metaHtml: item.metaHtml,
             id: item.id,
             canDelete: item.canDelete,
             localOnly: item.localOnly,
@@ -4192,6 +4227,9 @@
           question: shared.question,
           text: shared.answer,
           eyebrow: shared.mine ? 'Your question' : 'Asked by ' + shared.author,
+          eyebrowHtml: shared.mine
+            ? ''
+            : escapeHtml('Asked by ') + userNameHtml(shared.author, shared.authorRole),
           meta: 'Answered by Dr. Martin · ' + formatDate(shared.createdAt),
           id: shared.id,
           canDelete: shared.mine,
@@ -4299,6 +4337,7 @@
   }
 
   function sharedDuplicateView(entry) {
+    var date = formatDate(entry.createdAt);
     return {
       id: entry.id,
       canDelete: Boolean(entry.mine),
@@ -4306,8 +4345,11 @@
       text: entry.answer,
       eyebrow: entry.mine ? 'Your earlier question' : 'Already answered',
       meta: entry.mine
-        ? 'Answered by Dr. Martin · ' + formatDate(entry.createdAt)
-        : 'Asked by ' + entry.author + ' · ' + formatDate(entry.createdAt),
+        ? 'Answered by Dr. Martin · ' + date
+        : 'Asked by ' + entry.author + ' · ' + date,
+      metaHtml: entry.mine
+        ? ''
+        : escapeHtml('Asked by ') + userNameHtml(entry.author, entry.authorRole) + escapeHtml(' · ' + date),
       reanswersRemaining: remainingReanswers(entry),
       guidelines: entry.guidelines
     };

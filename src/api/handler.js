@@ -346,6 +346,8 @@ export async function handleApi(request, env, options = {}) {
   if (!db) return fail(500, 'db_unbound', 'The D1 binding "DB" is not configured for this deployment.');
 
   try {
+    await ensureUserSchema(db);
+
     if (request.method === 'GET') {
       const membersMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members$/.exec(path);
       if (membersMatch) return await getClubMembers(request, db, membersMatch[1]);
@@ -857,6 +859,7 @@ function mapPublicAnswer(row, viewerId) {
     question: row.question,
     answer: mine ? row.answer : stripGreeting(row.answer),
     author: row.username,
+    authorRole: normalizeUserRole(row.author_role),
     mine,
     guidelines: parseGuidelines(row.guidelines),
     threadId: row.thread_id || null,
@@ -890,7 +893,7 @@ async function findDuplicateAnswer(db, question) {
 
   return db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -925,7 +928,7 @@ async function listPublicQuestions(request, db) {
   const [{ results }, count] = await Promise.all([
     db
       .prepare(
-        `SELECT a.id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, a.user_id, u.username, g.content AS guidelines
+        `SELECT a.id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, a.user_id, u.username, u.role AS author_role, g.content AS guidelines
          FROM answers a
          JOIN users u ON u.id = a.user_id
          LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1039,7 +1042,7 @@ async function saveAnswer(request, db) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1091,7 +1094,7 @@ async function saveAnswerGuidelines(request, db, id) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1156,7 +1159,7 @@ async function reanswerAnswer(request, db, id) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1173,7 +1176,7 @@ async function listFollowUps(request, db, threadId) {
   const user = await currentUser(request, db);
   const { results } = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1232,7 +1235,7 @@ async function saveFollowUp(request, db, threadId) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1284,7 +1287,7 @@ function cleanMultiline(value) {
 }
 
 const CLUB_ROW_SELECT = `SELECT c.id, c.user_id, c.name, c.mode, c.city, c.level, c.schedule, c.place,
-        c.blurb, c.visibility, c.invite_token, c.created_at, u.username,
+        c.blurb, c.visibility, c.invite_token, c.created_at, u.username, u.role AS author_role,
         (SELECT count(*) FROM club_members m WHERE m.club_id = c.id AND m.status = 'active') AS member_count,
         (SELECT count(*) FROM club_members m WHERE m.club_id = c.id AND m.status = 'pending') AS pending_count,
         vm.role AS my_role, vm.status AS my_status
@@ -1317,6 +1320,7 @@ function mapClub(row, viewerId) {
     // The share link is only handed back to the club owner.
     inviteToken: isOwner ? row.invite_token || '' : '',
     author: row.username || '',
+    authorRole: normalizeUserRole(row.author_role),
     mine: isOwner,
     memberCount: Number(row.member_count) || 0,
     pendingCount: canManage ? Number(row.pending_count) || 0 : 0,
@@ -1612,7 +1616,7 @@ async function buildMembersPayload(db, clubId, viewer) {
   const [{ results: memberRows }, pendingResult, clubRow] = await Promise.all([
     db
       .prepare(
-        `SELECT m.user_id, m.role, m.created_at, u.username
+        `SELECT m.user_id, m.role, m.created_at, u.username, u.role AS account_role
          FROM club_members m
          JOIN users u ON u.id = m.user_id
          WHERE m.club_id = ? AND m.status = 'active'
@@ -1623,7 +1627,7 @@ async function buildMembersPayload(db, clubId, viewer) {
     canManage
       ? db
           .prepare(
-            `SELECT m.user_id, m.created_at, u.username
+            `SELECT m.user_id, m.created_at, u.username, u.role AS account_role
              FROM club_members m
              JOIN users u ON u.id = m.user_id
              WHERE m.club_id = ? AND m.status = 'pending'
@@ -1644,6 +1648,7 @@ async function buildMembersPayload(db, clubId, viewer) {
     members: (memberRows || []).map((row) => ({
       userId: Number(row.user_id),
       username: row.username,
+      accountRole: normalizeUserRole(row.account_role),
       role: row.role,
       isSelf: Boolean(viewerId && Number(row.user_id) === viewerId),
       joinedAt: row.created_at
@@ -1651,6 +1656,7 @@ async function buildMembersPayload(db, clubId, viewer) {
     pending: ((pendingResult && pendingResult.results) || []).map((row) => ({
       userId: Number(row.user_id),
       username: row.username,
+      accountRole: normalizeUserRole(row.account_role),
       isSelf: Boolean(viewerId && Number(row.user_id) === viewerId),
       requestedAt: row.created_at
     }))
@@ -2098,6 +2104,7 @@ function mapSoulEntry(row, viewerId) {
     title: row.title,
     content: row.content,
     author: row.username || '',
+    authorRole: normalizeUserRole(row.author_role),
     mine: Boolean(viewerId && Number(viewerId) === Number(row.user_id)),
     createdAt: row.created_at
   };
@@ -2109,7 +2116,7 @@ async function listSoulEntries(request, db) {
   const viewerId = user ? user.id : 0;
   const { results } = await db
     .prepare(
-      `SELECT e.id, e.user_id, e.title, e.content, e.created_at, u.username
+      `SELECT e.id, e.user_id, e.title, e.content, e.created_at, u.username, u.role AS author_role
        FROM soul_entries e
        JOIN users u ON u.id = e.user_id
        ORDER BY e.created_at DESC, e.id DESC
@@ -2166,6 +2173,7 @@ async function createSoulEntry(request, db) {
       title: parsed.title,
       content: parsed.content,
       author: user.username,
+      authorRole: normalizeUserRole(user.role),
       mine: true,
       createdAt: now
     }
@@ -2201,6 +2209,7 @@ async function updateSoulEntry(request, db, id) {
       title: parsed.title,
       content: parsed.content,
       author: user.username,
+      authorRole: normalizeUserRole(user.role),
       mine: true,
       createdAt: existing.created_at
     }
