@@ -905,6 +905,14 @@ main {
   overflow-wrap: anywhere;
 }
 
+.soul-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 .soul-empty {
   margin: 0;
   padding: 10px 0;

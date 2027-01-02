@@ -476,7 +476,7 @@
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="soul-modal-title">
     <button class="modal-close" type="button" data-close-modal aria-label="Close add entry dialog">&times;</button>
     <h2 id="soul-modal-title">Add an entry</h2>
-    <p class="modal-lead">Add a tag and some content to share on the Cultivate Your Soul page.</p>
+    <p class="modal-lead" id="soul-modal-lead">Add a tag and some content to share on the Cultivate Your Soul page.</p>
     <form id="soul-form" method="post" novalidate>
       <div class="form-row">
         <label for="soul-entry-title">Tag</label>
@@ -486,13 +486,27 @@
         <label for="soul-entry-content">Content</label>
         <textarea id="soul-entry-content" name="content" rows="4" maxlength="4000" placeholder="Share the passage, book or thought you want to add."></textarea>
       </div>
-      <p class="form-hint" id="soul-form-note"></p>
+      <p class="form-hint">Your entry will be shared on this page for every reader.</p>
       <p class="form-error" id="soul-form-error" role="alert" hidden></p>
       <div class="modal-actions">
         <button type="button" class="btn ghost" data-close-modal>Cancel</button>
         <button class="btn primary" type="submit" id="soul-submit">Add entry</button>
       </div>
     </form>
+  </div>
+</div>
+
+<div class="modal" id="soul-delete-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="soul-delete-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close delete entry dialog">&times;</button>
+    <h2 id="soul-delete-title">Delete this entry?</h2>
+    <p class="modal-lead">This removes the entry from the Cultivate Your Soul page for everyone. This cannot be undone.</p>
+    <p class="delete-target" id="soul-delete-target" hidden></p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" data-close-modal id="cancel-soul-delete">Cancel</button>
+      <button class="btn danger" type="button" id="confirm-soul-delete">Delete entry</button>
+    </div>
   </div>
 </div>
 

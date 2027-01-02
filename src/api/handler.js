@@ -310,14 +310,18 @@ export async function handleApi(request, env, options = {}) {
       if (memberMatch) return await removeClubMember(request, db, memberMatch[1], memberMatch[2]);
       const clubMatch = /^\/clubs\/([A-Za-z0-9_-]+)$/.exec(path);
       if (clubMatch) return await deleteClub(request, db, clubMatch[1]);
+      const soulMatch = /^\/soul-entries\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (soulMatch) return await deleteSoulEntry(request, db, soulMatch[1]);
       const match = /^\/answers\/([A-Za-z0-9_-]+)$/.exec(path);
       if (match) return await deleteAnswer(request, db, match[1]);
     }
     if (request.method === 'PUT') {
       const memberMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members\/(\d+)$/.exec(path);
       if (memberMatch) return await updateClubMemberRole(request, db, memberMatch[1], memberMatch[2]);
-      const match = /^\/clubs\/([A-Za-z0-9_-]+)$/.exec(path);
-      if (match) return await updateClub(request, db, match[1]);
+      const clubMatch = /^\/clubs\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (clubMatch) return await updateClub(request, db, clubMatch[1]);
+      const soulMatch = /^\/soul-entries\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (soulMatch) return await updateSoulEntry(request, db, soulMatch[1]);
     }
     if (request.method === 'POST') {
       const joinMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/join$/.exec(path);
@@ -1965,41 +1969,107 @@ async function listSoulEntries(request, db) {
   return json(200, { entries: (results || []).map((row) => mapSoulEntry(row, viewerId)) });
 }
 
+function parseSoulInput(body) {
+  const title = cleanSingleLine(body.title);
+  const content = cleanMultiline(body.content);
+
+  if (!title) return { error: { code: 'invalid_soul_title', message: 'Enter a tag for your entry.' } };
+  if (title.length > MAX_SOUL_TITLE) {
+    return {
+      error: {
+        code: 'invalid_soul_title',
+        message: `Keep the tag to ${MAX_SOUL_TITLE} characters or fewer.`
+      }
+    };
+  }
+  if (!content) return { error: { code: 'invalid_soul_content', message: 'Write some content for your entry.' } };
+  if (content.length > MAX_SOUL_CONTENT) {
+    return {
+      error: {
+        code: 'invalid_soul_content',
+        message: `Keep the content to ${MAX_SOUL_CONTENT} characters or fewer.`
+      }
+    };
+  }
+  return { title, content };
+}
+
 async function createSoulEntry(request, db) {
   const user = await currentUser(request, db);
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
 
   const body = await readJson(request);
-  const title = cleanSingleLine(body.title);
-  const content = cleanMultiline(body.content);
-
-  if (!title) return fail(400, 'invalid_soul_title', 'Enter a tag for your entry.');
-  if (title.length > MAX_SOUL_TITLE) {
-    return fail(400, 'invalid_soul_title', `Keep the tag to ${MAX_SOUL_TITLE} characters or fewer.`);
-  }
-  if (!content) return fail(400, 'invalid_soul_content', 'Write some content for your entry.');
-  if (content.length > MAX_SOUL_CONTENT) {
-    return fail(400, 'invalid_soul_content', `Keep the content to ${MAX_SOUL_CONTENT} characters or fewer.`);
-  }
+  const parsed = parseSoulInput(body);
+  if (parsed.error) return fail(400, parsed.error.code, parsed.error.message);
 
   await ensureSoulSchema(db);
   const now = new Date().toISOString();
   const id = `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   await db
     .prepare('INSERT INTO soul_entries (id, user_id, title, content, created_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(id, user.id, title, content, now)
+    .bind(id, user.id, parsed.title, parsed.content, now)
     .run();
 
   return json(201, {
     entry: {
       id,
-      title,
-      content,
+      title: parsed.title,
+      content: parsed.content,
       author: user.username,
       mine: true,
       createdAt: now
     }
   });
+}
+
+async function updateSoulEntry(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  await ensureSoulSchema(db);
+  const existing = await db
+    .prepare('SELECT id, user_id, created_at FROM soul_entries WHERE id = ?')
+    .bind(id)
+    .first();
+  if (!existing) return fail(404, 'soul_entry_not_found', 'That entry no longer exists.');
+  if (Number(existing.user_id) !== Number(user.id)) {
+    return fail(403, 'forbidden', 'You can only edit your own entries.');
+  }
+
+  const body = await readJson(request);
+  const parsed = parseSoulInput(body);
+  if (parsed.error) return fail(400, parsed.error.code, parsed.error.message);
+
+  await db
+    .prepare('UPDATE soul_entries SET title = ?, content = ? WHERE id = ? AND user_id = ?')
+    .bind(parsed.title, parsed.content, id, user.id)
+    .run();
+
+  return json(200, {
+    entry: {
+      id,
+      title: parsed.title,
+      content: parsed.content,
+      author: user.username,
+      mine: true,
+      createdAt: existing.created_at
+    }
+  });
+}
+
+async function deleteSoulEntry(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+
+  await ensureSoulSchema(db);
+  const existing = await db.prepare('SELECT id, user_id FROM soul_entries WHERE id = ?').bind(id).first();
+  if (!existing) return fail(404, 'soul_entry_not_found', 'That entry no longer exists.');
+  if (Number(existing.user_id) !== Number(user.id)) {
+    return fail(403, 'forbidden', 'You can only delete your own entries.');
+  }
+
+  await db.prepare('DELETE FROM soul_entries WHERE id = ? AND user_id = ?').bind(id, user.id).run();
+  return json(200, { ok: true, id });
 }
 
 /* --------------------------------------------------------------- settings */

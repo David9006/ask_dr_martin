@@ -368,6 +368,17 @@
     });
   }
 
+  function updateSoulEntry(id, entry) {
+    return request('/api/soul-entries/' + encodeURIComponent(id), { method: 'PUT', body: entry })
+      .then(function (payload) {
+        return payload.entry || null;
+      });
+  }
+
+  function deleteSoulEntry(id) {
+    return request('/api/soul-entries/' + encodeURIComponent(id), { method: 'DELETE' });
+  }
+
   function resolveCity(city) {
     return request('/api/geo/geocode?city=' + encodeURIComponent(city)).then(function (payload) {
       return {
@@ -432,6 +443,8 @@
     resolveCity: resolveCity,
     listSoulEntries: listSoulEntries,
     createSoulEntry: createSoulEntry,
+    updateSoulEntry: updateSoulEntry,
+    deleteSoulEntry: deleteSoulEntry,
     getSettings: getSettings,
     saveSettings: saveSettings
   };
