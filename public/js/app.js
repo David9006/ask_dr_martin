@@ -386,6 +386,7 @@
 
   function applyAccount(user) {
     var signedIn = Boolean(user);
+    syncNotificationCenterVisibility(signedIn);
     authForm.hidden = signedIn;
     accountPanel.hidden = !signedIn;
 
@@ -403,9 +404,14 @@
       applyAccountRoleName(user);
       syncSettingsAccess(user);
       if (identityChanged) {
+        notifications = [];
+        notificationsLoaded = false;
+        notificationKnown = null;
+        setNotificationPanel(false);
         loadFeed(true, { quiet: true });
         loadClubs();
         loadSoulEntries();
+        loadNotifications({ announce: false });
       }
       renderClubInvitePanel();
       syncHeroPlaceholder();
@@ -414,6 +420,11 @@
 
     applyAccountRoleName(null);
     syncSettingsAccess(null);
+    notifications = [];
+    notificationsLoaded = false;
+    notificationKnown = null;
+    setNotificationPanel(false);
+    renderNotifications();
     renderQAList();
     renderHome();
     renderClubInvitePanel();
@@ -493,6 +504,300 @@
   });
 
   ADM.auth.onChange(applyAccount);
+
+  /* -------------------------------------------------------- notifications */
+
+  var headerLeft = $('#header-left');
+  var notificationCenter = $('#notification-center');
+  var notificationBell = $('#notification-bell');
+  var notificationCount = $('#notification-count');
+  var notificationPanel = $('#notification-panel');
+  var notificationList = $('#notification-list');
+  var notificationReadAll = $('#notification-read-all');
+  var notifications = [];
+  var notificationsLoaded = false;
+  var notificationsLoading = false;
+  var notificationKnown = null;
+  var notificationPanelOpen = false;
+
+  function syncNotificationCenterVisibility(signedIn) {
+    if (notificationCenter) notificationCenter.hidden = !signedIn;
+    if (headerLeft) headerLeft.classList.toggle('is-signed-out', !signedIn);
+  }
+
+  function formatNotificationTime(value) {
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return '';
+    return date.toLocaleString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  }
+
+  function notificationUnreadCount() {
+    return notifications.filter(function (item) { return !item.read; }).length;
+  }
+
+  function renderNotificationBadge() {
+    var signedIn = Boolean(ADM.auth.getUser());
+    var count = signedIn ? notificationUnreadCount() : 0;
+    if (notificationCount) {
+      notificationCount.hidden = count <= 0;
+      notificationCount.textContent = count > 9 ? '9+' : String(count);
+    }
+    if (notificationBell) {
+      var label = count > 0 ? 'Notifications (' + count + ' unread)' : 'Notifications';
+      notificationBell.title = label;
+      notificationBell.setAttribute('aria-label', label);
+    }
+  }
+
+  function notificationHasDetails(item) {
+    var details = item && item.details;
+    return Boolean(details && typeof details === 'object' && Object.keys(details).length);
+  }
+
+  function renderNotifications(message) {
+    renderNotificationBadge();
+    if (!notificationList) return;
+    if (!ADM.auth.getUser()) {
+      if (notificationReadAll) notificationReadAll.hidden = true;
+      notificationList.innerHTML = '';
+      return;
+    }
+    if (message) {
+      if (notificationReadAll) notificationReadAll.hidden = true;
+      notificationList.innerHTML = '<p class="notification-empty">' + escapeHtml(message) + '</p>';
+      return;
+    }
+    if (!notifications.length) {
+      if (notificationReadAll) notificationReadAll.hidden = true;
+      notificationList.innerHTML = '<p class="notification-empty">No notifications yet.</p>';
+      return;
+    }
+    if (notificationReadAll) notificationReadAll.hidden = notificationUnreadCount() === 0;
+    notificationList.innerHTML = notifications.map(function (item) {
+      var unread = !item.read;
+      var when = formatNotificationTime(item.createdAt);
+      return (
+        '<article class="notification-item' + (unread ? ' unread' : '') + '" data-notification-id="' + escapeHtml(item.id) + '">' +
+          '<div class="notification-item-head">' +
+            '<span class="notification-dot" aria-hidden="true"></span>' +
+            '<strong>' + escapeHtml(item.title) + '</strong>' +
+            (when ? '<time datetime="' + escapeHtml(item.createdAt) + '">' + escapeHtml(when) + '</time>' : '') +
+          '</div>' +
+          '<p class="notification-body">' + escapeHtml(item.body) + '</p>' +
+          (notificationHasDetails(item)
+            ? '<div class="notification-actions">' +
+                '<button class="btn primary small" type="button" data-notification-view="' + escapeHtml(item.id) + '">View details</button>' +
+              '</div>'
+            : '') +
+        '</article>'
+      );
+    }).join('');
+  }
+
+  function setNotificationPanel(open) {
+    if (!notificationPanel || !notificationBell) return;
+    notificationPanelOpen = Boolean(open);
+    notificationPanel.hidden = !notificationPanelOpen;
+    notificationBell.setAttribute('aria-expanded', notificationPanelOpen ? 'true' : 'false');
+    if (notificationPanelOpen) loadNotifications({ showLoading: true, announce: false });
+  }
+
+  function loadNotifications(options) {
+    var opts = options || {};
+    if (!ADM.auth.getUser()) {
+      notifications = [];
+      notificationsLoaded = false;
+      notificationKnown = null;
+      renderNotifications();
+      return Promise.resolve();
+    }
+    if (notificationsLoading) return Promise.resolve();
+    notificationsLoading = true;
+    if (opts.showLoading && !notificationsLoaded) renderNotifications('Loading notifications…');
+    return ADM.auth.listNotifications().then(function (payload) {
+      notificationsLoading = false;
+      if (!ADM.auth.getUser()) return;
+      notifications = payload.notifications || [];
+      notificationsLoaded = true;
+      var unread = notifications.filter(function (item) { return !item.read; });
+      if (notificationKnown && opts.announce !== false) {
+        var fresh = unread.filter(function (item) { return !notificationKnown[item.id]; });
+        if (fresh.length) {
+          toast(
+            fresh.length === 1 ? 'New notification: ' + fresh[0].title : 'You have ' + fresh.length + ' new notifications.',
+            'info'
+          );
+          if (notificationBell) {
+            notificationBell.classList.remove('has-alert');
+            void notificationBell.offsetWidth;
+            notificationBell.classList.add('has-alert');
+          }
+        }
+      }
+      var known = {};
+      notifications.forEach(function (item) { known[item.id] = true; });
+      notificationKnown = known;
+      renderNotifications();
+    }).catch(function (err) {
+      notificationsLoading = false;
+      if (opts.showLoading) {
+        renderNotifications(
+          err && err.code === 'offline'
+            ? 'Notifications are unavailable right now.'
+            : 'Could not load notifications.'
+        );
+      }
+    });
+  }
+
+  function setNotificationReadState(predicate) {
+    var changed = false;
+    notifications = notifications.map(function (item) {
+      if (!item.read && predicate(item)) {
+        changed = true;
+        return {
+          id: item.id,
+          kind: item.kind,
+          title: item.title,
+          body: item.body,
+          details: item.details,
+          read: true,
+          createdAt: item.createdAt
+        };
+      }
+      return item;
+    });
+    return changed;
+  }
+
+  function markNotificationRead(id) {
+    if (!setNotificationReadState(function (item) { return item.id === id; })) return;
+    renderNotifications();
+    ADM.auth.markNotificationRead(id).catch(function () {
+      loadNotifications({ announce: false });
+    });
+  }
+
+  function markAllNotificationsRead() {
+    if (!ADM.auth.getUser()) return;
+    if (!setNotificationReadState(function () { return true; })) return;
+    renderNotifications();
+    ADM.auth.markAllNotificationsRead().catch(function () {
+      loadNotifications({ announce: false });
+    });
+  }
+
+  function scrollToClubCard(clubId) {
+    loadClubs().then(function () {
+      var card = $$('.club-card').filter(function (el) {
+        return el.getAttribute('data-club-id') === clubId;
+      })[0];
+      if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
+
+  function openClubReviewPanel(clubId) {
+    var club = clubById(clubId);
+    if (club) {
+      openClubSettings(club, 'members');
+      return;
+    }
+    loadClubs().then(function () {
+      var fresh = clubById(clubId);
+      if (!fresh) {
+        toast('That club is no longer available.', 'info');
+        return;
+      }
+      openClubSettings(fresh, 'members');
+    });
+  }
+
+  // `details` is supplied by the notification itself, so other features can
+  // plug in their own destinations without changing the notification center.
+  function openNotificationDetails(item) {
+    var details = item && item.details;
+    if (!details || typeof details !== 'object') return;
+    if (details.type === 'club_review' && details.clubId) {
+      activateTab('clubs');
+      openClubReviewPanel(details.clubId);
+      return;
+    }
+    if (details.type === 'club' && details.clubId) {
+      activateTab('clubs');
+      scrollToClubCard(details.clubId);
+      return;
+    }
+    if (typeof details.href === 'string' && details.href) {
+      if (details.href.charAt(0) === '#') {
+        var tab = details.href.slice(1);
+        if (isViewName(tab)) activateTab(tab);
+      } else {
+        location.href = details.href;
+      }
+      return;
+    }
+    if (typeof details.tab === 'string' && isViewName(details.tab)) activateTab(details.tab);
+  }
+
+  function openNotification(item) {
+    if (!item) return;
+    if (!item.read) markNotificationRead(item.id);
+    setNotificationPanel(false);
+    if (notificationHasDetails(item)) openNotificationDetails(item);
+  }
+
+  if (notificationBell) {
+    notificationBell.addEventListener('click', function (event) {
+      event.stopPropagation();
+      setNotificationPanel(!notificationPanelOpen);
+    });
+  }
+
+  if (notificationPanel) {
+    notificationPanel.addEventListener('click', function (event) {
+      event.stopPropagation();
+    });
+  }
+
+  if (notificationList) {
+    notificationList.addEventListener('click', function (event) {
+      var viewButton = event.target.closest('[data-notification-view]');
+      if (!viewButton) return;
+      var id = viewButton.dataset.notificationView;
+      var item = notifications.filter(function (entry) { return entry.id === id; })[0];
+      if (item) openNotification(item);
+    });
+  }
+
+  if (notificationReadAll) {
+    notificationReadAll.addEventListener('click', markAllNotificationsRead);
+  }
+
+  document.addEventListener('click', function () {
+    if (notificationPanelOpen) setNotificationPanel(false);
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && notificationPanelOpen) setNotificationPanel(false);
+  });
+
+  window.addEventListener('focus', function () {
+    if (ADM.auth.getUser()) loadNotifications();
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && ADM.auth.getUser()) loadNotifications();
+  });
+
+  setInterval(function () {
+    if (ADM.auth.getUser()) loadNotifications();
+  }, 15000);
 
   /* ------------------------------------------------------------ data views */
 
@@ -740,7 +1045,7 @@
       }
 
       return (
-        '<article class="item club-card' + (nearby ? ' is-nearby' : '') + (isOwner ? ' is-mine' : '') + (isJoined ? ' is-joined' : '') + '">' +
+        '<article class="item club-card' + (nearby ? ' is-nearby' : '') + (isOwner ? ' is-mine' : '') + (isJoined ? ' is-joined' : '') + '" data-club-id="' + escapeHtml(club.id) + '">' +
           '<div class="club-badges">' + badges.join('') + '</div>' +
           '<h3>' + escapeHtml(club.name) + '</h3>' +
           (club.author ? '<p class="item-meta club-host">Hosted by ' + escapeHtml(club.author) + '</p>' : '') +
@@ -1232,6 +1537,7 @@
       if (clubSettingsClubId !== clubId) return;
       if (payload) handleMembersPayload(payload);
       toast(successMessage, 'success');
+      loadNotifications({ announce: false });
     }).catch(function (err) {
       clubMembersBusy = false;
       if (clubSettingsClubId !== clubId) return;
@@ -1777,6 +2083,7 @@
             closeModal(clubModal);
           }
           toast(wasPending ? 'Join request cancelled.' : 'You left ' + leaveClub.name + '.', 'success');
+          loadNotifications({ announce: false });
         }).catch(function (err) {
           renderClubs();
           if (err && err.code === 'invalid_session') {
@@ -1814,6 +2121,7 @@
         } else {
           toast('You joined ' + joinClub.name + '.', 'success');
         }
+        loadNotifications({ announce: false });
       }).catch(function (err) {
         renderClubs();
         if (err && err.code === 'invalid_session') {
@@ -1857,6 +2165,7 @@
             : 'You joined ' + club.name + '.',
           'success'
         );
+        loadNotifications({ announce: false });
       }).catch(function (err) {
         clubInvite.busy = false;
         renderClubInvitePanel();

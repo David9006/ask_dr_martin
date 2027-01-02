@@ -100,4 +100,5 @@ CREATE INDEX IF NOT EXISTS clubs_created ON clubs (created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS clubs_invite_token ON clubs (invite_token) WHERE invite_token IS NOT NULL;
 CREATE INDEX IF NOT EXISTS club_members_user ON club_members (user_id, status);
 CREATE INDEX IF NOT EXISTS club_members_club ON club_members (club_id, status);
+CREATE INDEX IF NOT EXISTS notifications_user_created ON notifications (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS soul_entries_created ON soul_entries (created_at DESC);

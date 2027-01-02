@@ -12,7 +12,24 @@
 
 <header class="site-header">
   <div class="header-inner">
-    <div class="brand-space" aria-hidden="true"></div>
+    <div class="header-left is-signed-out" id="header-left">
+      <div class="notification-center" id="notification-center" hidden>
+        <button class="bell" id="notification-bell" type="button" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" aria-controls="notification-panel" title="Notifications">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M12 3a5.2 5.2 0 0 0-5.2 5.2v2.6c0 1.4-.4 2.6-1.2 3.6l-1 1.2h14.8l-1-1.2c-.8-1-1.2-2.2-1.2-3.6V8.2A5.2 5.2 0 0 0 12 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+            <path d="M9.6 18.4a2.5 2.5 0 0 0 4.8 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+          <span class="bell-count" id="notification-count" hidden>0</span>
+        </button>
+        <div class="notification-panel" id="notification-panel" hidden>
+          <div class="notification-head">
+            <h2>Notifications</h2>
+            <button class="notification-read-all" type="button" id="notification-read-all" hidden>Mark all as read</button>
+          </div>
+          <div class="notification-list" id="notification-list" aria-live="polite"></div>
+        </div>
+      </div>
+    </div>
 
     <nav class="tabs" role="tablist" aria-label="Main navigation">
       <button class="tab" id="tab-home" role="tab" aria-selected="true" aria-controls="panel-home" data-tab="home"><span>HOME</span></button>
