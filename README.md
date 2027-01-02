@@ -19,7 +19,7 @@
 | 区域 | 能做什么 |
 | --- | --- |
 | 顶栏 | 五个标签页 **HOME / CLUBS / NEWS / SERVICES / Q&A**，支持鼠标、键盘 `←` `→` `Home` `End` 以及 `#qa`、`#soul` 这样的 hash 深链接；右侧是账户表单和 ⚙ User settings |
-| HOME | 医生简介、Answers on file / Clubs / Services 实时统计、Latest answer 卡片、四个入口卡片、最新两条新闻 |
+| HOME | 医生简介、Answers on file / Clubs / Services 实时统计、Latest answer 卡片、最新两条新闻 |
 | CLUBS | 示例/官方 club + 用户创建的 club；自己的 → 已加入的 → 其他，支持创建、加入审核、退出、成员与角色管理（owner/moderator/member） |
 | NEWS | 诊所时间、社区活动等新闻；超过 15 行的文章默认折叠为 15 行，底部用渐变隐去而不是省略号，可点 **Read more** / **Show less** 展开或收起；管理员和 Owner 可点 **Add news** 在弹窗中填写标题、日期和正文发布新文章 |
 | SERVICES | 8 张服务卡片；点击 **Cultivate Your Soul** 进入世界文学详情页（`#soul`）：顶部为搜索框与 **Add entry** 按钮，点击按钮在弹窗中填写标签与内容创建条目（仅登录用户可创建），下方条目列表按标签+内容展示并支持搜索过滤；条目的创建者可以用 **Edit** / **Delete** 修改或删除自己的条目；其余为在线问诊、体检、营养与恢复计划、跑步损伤筛查、睡眠与压力辅导、比赛日准备、复跑评估 |
@@ -130,7 +130,7 @@ This document is the **user guide** (how to use the site).
 | Area | What it does |
 | --- | --- |
 | Header | Five tabs **HOME / CLUBS / NEWS / SERVICES / Q&A**, with mouse, keyboard `←` `→` `Home` `End` and hash deep links such as `#qa` and `#soul`; the account form and ⚙ User settings sit on the right |
-| HOME | Introduction, live Answers on file / Clubs / Services counts, a Latest answer card, four destination cards and the two most recent news items |
+| HOME | Introduction, live Answers on file / Clubs / Services counts, a Latest answer card and the two most recent news items |
 | CLUBS | Sample/official clubs plus reader-created clubs; own → joined → others ordering, creation, join approval, leaving and member/role management (owner/moderator/member) |
 | NEWS | Clinic hours, community news and other updates; articles longer than 15 lines collapse to 15 lines with a bottom fade instead of an ellipsis and **Read more** / **Show less**; administrators and the Owner can press **Add news** to publish an article with a title, date and body |
 | SERVICES | Eight service cards; **Cultivate Your Soul** opens the world literature detail page (`#soul`): a search box and **Add entry** button sit at the top, the button opens a dialog to create an entry with a tag and content (signed-in readers only), and the entries below show each tag and content and can be filtered by the search box. The creator of an entry can edit or delete it with the **Edit** / **Delete** buttons. The remaining cards cover consultations, health checks, nutrition/recovery plans, running injury screening, sleep and stress coaching, race-day preparation and return-to-running review |
