@@ -171,6 +171,13 @@ ADM.news = [
 
 ADM.services = [
   {
+    icon: 'book',
+    name: 'Cultivate Your Soul',
+    meta: 'World literature',
+    body: 'Cultivate your soul with literature from all over the world.',
+    view: 'soul'
+  },
+  {
     icon: 'chat',
     name: 'Online consultation',
     meta: '30 minutes · video call',
@@ -193,5 +200,23 @@ ADM.services = [
     name: 'Running-injury screening',
     meta: '40 minutes · in clinic',
     body: 'Gait and strength assessment for niggles that keep coming back, plus a graded return-to-running plan.'
+  },
+  {
+    icon: 'moon',
+    name: 'Sleep & stress coaching',
+    meta: 'Two sessions · video call',
+    body: 'Build a calmer evening routine and a sleep plan that survives busy weeks, travel and heavy training.'
+  },
+  {
+    icon: 'clock',
+    name: 'Race-day preparation',
+    meta: '60 minutes · video call',
+    body: 'Plan your taper, fuelling and pacing for the big day, with a simple checklist for the final week.'
+  },
+  {
+    icon: 'clipboard',
+    name: 'Return-to-running review',
+    meta: '30 minutes · in clinic',
+    body: 'A follow-up check after injury or a long break, confirming you are ready to rebuild your mileage safely.'
   }
 ];

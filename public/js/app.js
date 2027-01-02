@@ -12,6 +12,7 @@
   var MAX_HISTORY = 20;
   var MAX_CACHED_GUIDELINES = 50;
   var TAB_NAMES = ['home', 'clubs', 'news', 'services', 'qa'];
+  var SOUL_VIEW = 'soul';
   var SENSITIVE_QUERY_KEYS = /^(email|username|password|password2|currentpassword|newpassword|newpassword2|apikey)$/i;
 
   // A native form submit without method="post" can put credentials in the URL.
@@ -96,17 +97,48 @@
 
   var tabButtons = $$('.tab');
   var tabPanels = {};
+  var servicesView = $('#services-view');
+  var soulView = $('#soul-view');
 
   TAB_NAMES.forEach(function (name) {
     tabPanels[name] = $('#panel-' + name);
   });
 
+  function isViewName(name) {
+    return TAB_NAMES.indexOf(name) >= 0 || name === SOUL_VIEW;
+  }
+
   function tabFromHash() {
     var hash = location.hash.replace(/^#/, '').trim();
-    return TAB_NAMES.indexOf(hash) >= 0 ? hash : 'home';
+    return isViewName(hash) ? hash : 'home';
+  }
+
+  function replaceHash(name) {
+    var hash = '#' + name;
+    if (location.hash === hash) return;
+    try {
+      window.history.replaceState(null, '', hash);
+    } catch (err) {
+      location.hash = hash;
+    }
+  }
+
+  function setSoulView(open) {
+    if (servicesView) servicesView.hidden = open;
+    if (soulView) soulView.hidden = !open;
+    if (open) showSoulPage();
   }
 
   function activateTab(name, options) {
+    if (name === SOUL_VIEW) {
+      activateTab('services', { updateHash: false });
+      setSoulView(true);
+      if (!options || options.updateHash !== false) replaceHash(SOUL_VIEW);
+      if (options && options.focusPanel && soulView) {
+        soulView.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (TAB_NAMES.indexOf(name) < 0) name = 'home';
 
     tabButtons.forEach(function (btn) {
@@ -121,20 +153,12 @@
       if (panel) panel.hidden = key !== name;
     });
 
+    setSoulView(false);
     if (name === 'clubs') ensureClubLocation();
     if (name === 'home') fitLatestPreview();
     syncHeroPlaceholder();
 
-    if (!options || options.updateHash !== false) {
-      var hash = '#' + name;
-      if (location.hash !== hash) {
-        try {
-          window.history.replaceState(null, '', hash);
-        } catch (err) {
-          location.hash = hash;
-        }
-      }
-    }
+    if (!options || options.updateHash !== false) replaceHash(name);
 
     if (options && options.focusPanel && tabPanels[name]) {
       tabPanels[name].focus({ preventScroll: true });
@@ -165,7 +189,7 @@
 
   window.addEventListener('hashchange', function () {
     var hash = location.hash.replace(/^#/, '').trim();
-    if (TAB_NAMES.indexOf(hash) >= 0) activateTab(hash, { updateHash: false });
+    if (isViewName(hash)) activateTab(hash, { updateHash: false });
   });
 
   /* ---------------------------------------------------------------- auth */
@@ -362,6 +386,7 @@
       if (identityChanged) {
         loadFeed(true, { quiet: true });
         loadClubs();
+        loadSoulEntries();
       }
       renderClubInvitePanel();
       syncHeroPlaceholder();
@@ -375,6 +400,7 @@
     if (identityChanged) {
       loadFeed(true, { quiet: true });
       loadClubs();
+      loadSoulEntries();
     }
   }
 
@@ -501,15 +527,41 @@
   var clubInvite = { id: '', token: '', club: null, invited: false, busy: false };
   var newsList = $('#news-list');
   var servicesGrid = $('#services-grid');
+  var soulForm = $('#soul-form');
+  var soulModal = $('#soul-modal');
+  var soulModalTitle = $('#soul-modal-title');
+  var soulModalLead = $('#soul-modal-lead');
+  var soulOpenButton = $('#open-soul-entry');
+  var soulSearchForm = $('#soul-search');
+  var soulSearchInput = $('#soul-search-input');
+  var soulEntryTitle = $('#soul-entry-title');
+  var soulEntryContent = $('#soul-entry-content');
+  var soulFormError = $('#soul-form-error');
+  var soulSubmit = $('#soul-submit');
+  var soulList = $('#soul-list');
+  var soulEmpty = $('#soul-empty');
+  var soulDeleteModal = $('#soul-delete-modal');
+  var soulDeleteTarget = $('#soul-delete-target');
+  var confirmSoulDeleteButton = $('#confirm-soul-delete');
+  var soulEntries = [];
+  var soulLoadRun = 0;
+  var soulBusy = false;
+  var soulQuery = '';
+  var editingSoulEntryId = null;
+  var pendingSoulDelete = null;
   var guidelinesTitle = $('#guidelines-title');
   var guidelinesLead = $('#guidelines-lead');
   var guidelinesBody = $('#guidelines-body');
 
   var serviceIcons = {
+    book: '<path d="M4 5.5c2.5-.8 5.5-.6 8 1 2.5-1.6 5.5-1.8 8-1V19c-2.5-.8-5.5-.6-8 1-2.5-1.6-5.5-1.8-8-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 6.5V20" fill="none" stroke="currentColor" stroke-width="1.6"/>',
     chat: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 9h8M8 12h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
     heart: '<path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
     leaf: '<path d="M20 4c-8 0-14 4-14 11a5 5 0 0 0 5 5c7 0 9-6 9-16z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 20c1-6 4-9 8-11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
-    shoe: '<path d="M3 15h6l3-4 4 1 5 3v3H3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 11l2 2M13 12l1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'
+    shoe: '<path d="M3 15h6l3-4 4 1 5 3v3H3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 11l2 2M13 12l1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+    moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+    clock: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+    clipboard: '<path d="M9 5H7a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 4.5h6V7H9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 13l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
   };
 
   function allClubs() {
@@ -1241,15 +1293,349 @@
     if (!servicesGrid) return;
     servicesGrid.innerHTML = ADM.services.map(function (service) {
       var icon = serviceIcons[service.icon] || serviceIcons.chat;
+      var inner =
+        '<span class="service-icon" aria-hidden="true"><svg viewBox="0 0 24 24">' + icon + '</svg></span>' +
+        '<h3>' + escapeHtml(service.name) + '</h3>' +
+        '<p class="item-meta">' + escapeHtml(service.meta) + '</p>' +
+        '<p>' + escapeHtml(service.body) + '</p>';
+      if (service.view === SOUL_VIEW) {
+        return '<a class="item service service-link" href="#' + SOUL_VIEW + '">' + inner + '</a>';
+      }
+      return '<article class="item service">' + inner + '</article>';
+    }).join('');
+  }
+
+  function currentSoulUser() {
+    return ADM.auth && typeof ADM.auth.getUser === 'function' ? ADM.auth.getUser() : null;
+  }
+
+  function normalizeSoulEntry(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var title = String(raw.title == null ? '' : raw.title).trim().slice(0, 120);
+    var content = String(raw.content == null ? '' : raw.content).trim().slice(0, 4000);
+    if (!title || !content) return null;
+    return {
+      id: raw.id ? String(raw.id) : '',
+      title: title,
+      content: content,
+      author: raw.author ? String(raw.author) : '',
+      mine: Boolean(raw.mine),
+      createdAt: raw.createdAt || new Date().toISOString()
+    };
+  }
+
+  function soulEntryById(id) {
+    return soulEntries.filter(function (entry) {
+      return entry.id === id;
+    })[0] || null;
+  }
+
+  function renderSoulEntries() {
+    if (!soulList) return;
+    var entries = soulEntries.slice().sort(function (left, right) {
+      var leftTime = new Date(left.createdAt).getTime() || 0;
+      var rightTime = new Date(right.createdAt).getTime() || 0;
+      return rightTime - leftTime;
+    });
+    var query = soulQuery.trim().toLowerCase();
+    var visible = query
+      ? entries.filter(function (entry) {
+          return entry.title.toLowerCase().indexOf(query) >= 0 ||
+            entry.content.toLowerCase().indexOf(query) >= 0;
+        })
+      : entries;
+    if (soulEmpty) {
+      soulEmpty.hidden = visible.length > 0;
+      soulEmpty.textContent = entries.length
+        ? 'No entries match your search.'
+        : 'No entries yet. Use Add entry to create the first one.';
+    }
+    soulList.innerHTML = visible.map(function (entry) {
+      var meta = entry.mine ? 'You' : (entry.author || 'Reader');
+      var date = formatDate(entry.createdAt, true);
+      if (date) meta += ' · ' + date;
+      var actions = entry.mine
+        ? '<div class="soul-entry-actions">' +
+            '<button class="btn ghost small" type="button" data-edit-soul="' + escapeHtml(entry.id) + '">Edit</button>' +
+            '<button class="btn ghost small danger" type="button" data-delete-soul="' + escapeHtml(entry.id) + '">Delete</button>' +
+          '</div>'
+        : '';
       return (
-        '<article class="item service">' +
-          '<span class="service-icon" aria-hidden="true"><svg viewBox="0 0 24 24">' + icon + '</svg></span>' +
-          '<h3>' + escapeHtml(service.name) + '</h3>' +
-          '<p class="item-meta">' + escapeHtml(service.meta) + '</p>' +
-          '<p>' + escapeHtml(service.body) + '</p>' +
-        '</article>'
+        '<li class="soul-entry">' +
+          '<div class="soul-entry-head">' +
+            '<h4 class="soul-entry-tag">' + escapeHtml(entry.title) + '</h4>' +
+            '<span class="soul-entry-meta">' + escapeHtml(meta) + '</span>' +
+          '</div>' +
+          '<p class="soul-entry-content">' + escapeHtml(entry.content) + '</p>' +
+          actions +
+        '</li>'
       );
     }).join('');
+  }
+
+  function setSoulError(message) {
+    if (!soulFormError) return;
+    soulFormError.textContent = message || '';
+    soulFormError.hidden = !message;
+  }
+
+  function soulSubmitLabel() {
+    return editingSoulEntryId ? 'Save changes' : 'Add entry';
+  }
+
+  function setSoulBusy(busy) {
+    soulBusy = Boolean(busy);
+    if (soulSubmit) {
+      soulSubmit.disabled = soulBusy;
+      soulSubmit.textContent = soulBusy
+        ? (editingSoulEntryId ? 'Saving…' : 'Adding…')
+        : soulSubmitLabel();
+    }
+  }
+
+  function clearSoulForm() {
+    if (!soulForm) return;
+    soulForm.reset();
+    setSoulError('');
+  }
+
+  function setSoulModalMode(entry) {
+    editingSoulEntryId = entry ? entry.id : null;
+    if (soulModalTitle) soulModalTitle.textContent = entry ? 'Edit entry' : 'Add an entry';
+    if (soulModalLead) {
+      soulModalLead.textContent = entry
+        ? 'Update the tag or content for this entry.'
+        : 'Add a tag and some content to share on the Cultivate Your Soul page.';
+    }
+    if (soulSubmit) {
+      soulSubmit.disabled = soulBusy;
+      soulSubmit.textContent = soulBusy
+        ? (entry ? 'Saving…' : 'Adding…')
+        : (entry ? 'Save changes' : 'Add entry');
+    }
+  }
+
+  function openSoulModal() {
+    if (!currentSoulUser()) {
+      promptLogin('Log in first to add an entry.');
+      return;
+    }
+    setSoulModalMode(null);
+    clearSoulForm();
+    openModal(soulModal);
+  }
+
+  function openSoulEdit(entry) {
+    if (!entry || !entry.mine) return;
+    if (!currentSoulUser()) {
+      promptLogin('Log in first to manage your entries.');
+      return;
+    }
+    setSoulModalMode(entry);
+    clearSoulForm();
+    if (soulEntryTitle) soulEntryTitle.value = entry.title || '';
+    if (soulEntryContent) soulEntryContent.value = entry.content || '';
+    openModal(soulModal);
+  }
+
+  function openSoulDeleteConfirm(entry) {
+    if (!entry || !entry.mine || !soulDeleteModal) return;
+    if (!currentSoulUser()) {
+      promptLogin('Log in first to manage your entries.');
+      return;
+    }
+    pendingSoulDelete = entry;
+    if (soulDeleteTarget) {
+      soulDeleteTarget.textContent = entry.title || '';
+      soulDeleteTarget.hidden = !entry.title;
+    }
+    if (confirmSoulDeleteButton) {
+      confirmSoulDeleteButton.disabled = false;
+      confirmSoulDeleteButton.textContent = 'Delete entry';
+    }
+    openModal(soulDeleteModal);
+  }
+
+  function resetSoulSearch() {
+    soulQuery = '';
+    if (soulSearchInput) soulSearchInput.value = '';
+  }
+
+  if (soulOpenButton) {
+    soulOpenButton.addEventListener('click', openSoulModal);
+  }
+
+  if (soulSearchForm) {
+    soulSearchForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+    });
+  }
+
+  if (soulSearchInput) {
+    soulSearchInput.addEventListener('input', function () {
+      soulQuery = soulSearchInput.value;
+      renderSoulEntries();
+    });
+  }
+
+  if (soulList) {
+    soulList.addEventListener('click', function (event) {
+      var editButton = event.target.closest('[data-edit-soul]');
+      if (editButton) {
+        var editEntry = soulEntryById(editButton.getAttribute('data-edit-soul'));
+        if (editEntry) openSoulEdit(editEntry);
+        return;
+      }
+      var deleteButton = event.target.closest('[data-delete-soul]');
+      if (deleteButton) {
+        var deleteEntry = soulEntryById(deleteButton.getAttribute('data-delete-soul'));
+        if (deleteEntry) openSoulDeleteConfirm(deleteEntry);
+      }
+    });
+  }
+
+  if (confirmSoulDeleteButton) {
+    confirmSoulDeleteButton.addEventListener('click', function () {
+      if (!pendingSoulDelete || confirmSoulDeleteButton.disabled) return;
+      var entry = pendingSoulDelete;
+      confirmSoulDeleteButton.disabled = true;
+      confirmSoulDeleteButton.textContent = 'Deleting…';
+
+      ADM.auth.deleteSoulEntry(entry.id).then(function () {
+        pendingSoulDelete = null;
+        soulEntries = soulEntries.filter(function (item) {
+          return item.id !== entry.id;
+        });
+        renderSoulEntries();
+        closeModal(soulDeleteModal);
+        toast('Entry deleted.', 'success');
+      }).catch(function (err) {
+        confirmSoulDeleteButton.disabled = false;
+        confirmSoulDeleteButton.textContent = 'Delete entry';
+        if (err && err.code === 'invalid_session') {
+          pendingSoulDelete = null;
+          closeModal(soulDeleteModal);
+          promptLogin('Your session expired — log in again to manage your entries.');
+          return;
+        }
+        if (err && err.code === 'soul_entry_not_found') {
+          pendingSoulDelete = null;
+          soulEntries = soulEntries.filter(function (item) {
+            return item.id !== entry.id;
+          });
+          renderSoulEntries();
+          closeModal(soulDeleteModal);
+          toast('That entry was already deleted.', 'info');
+          return;
+        }
+        toast(err && err.message ? err.message : 'Could not delete the entry. Try again.', 'error');
+      });
+    });
+  }
+
+  function loadSoulEntries() {
+    if (!ADM.auth || typeof ADM.auth.listSoulEntries !== 'function') {
+      renderSoulEntries();
+      return;
+    }
+    soulLoadRun += 1;
+    var run = soulLoadRun;
+    ADM.auth.listSoulEntries().then(function (list) {
+      if (run !== soulLoadRun) return;
+      soulEntries = (Array.isArray(list) ? list : []).map(normalizeSoulEntry).filter(Boolean);
+      renderSoulEntries();
+    }).catch(function () {
+      if (run !== soulLoadRun) return;
+      renderSoulEntries();
+    });
+  }
+
+  function showSoulPage() {
+    renderSoulEntries();
+    loadSoulEntries();
+  }
+
+  if (soulForm) {
+    soulForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (soulBusy) return;
+      if (!currentSoulUser()) {
+        closeModal(soulModal);
+        promptLogin('Log in first to manage your entries.');
+        return;
+      }
+      var title = soulEntryTitle ? soulEntryTitle.value.trim() : '';
+      var content = soulEntryContent ? soulEntryContent.value.trim() : '';
+      setSoulError('');
+      if (!title) {
+        setSoulError('Enter a tag for your entry.');
+        if (soulEntryTitle) soulEntryTitle.focus();
+        return;
+      }
+      if (title.length > 120) {
+        setSoulError('Keep the tag to 120 characters or fewer.');
+        if (soulEntryTitle) soulEntryTitle.focus();
+        return;
+      }
+      if (!content) {
+        setSoulError('Write some content for your entry.');
+        if (soulEntryContent) soulEntryContent.focus();
+        return;
+      }
+      if (content.length > 4000) {
+        setSoulError('Keep the content to 4000 characters or fewer.');
+        if (soulEntryContent) soulEntryContent.focus();
+        return;
+      }
+
+      var editingId = editingSoulEntryId;
+      setSoulBusy(true);
+      var action = editingId
+        ? ADM.auth.updateSoulEntry(editingId, { title: title, content: content })
+        : ADM.auth.createSoulEntry({ title: title, content: content });
+
+      action.then(function (entry) {
+        editingSoulEntryId = null;
+        setSoulBusy(false);
+        var normalized = normalizeSoulEntry(entry);
+        if (normalized) {
+          normalized.mine = true;
+          normalized.author = normalized.author || currentSoulUser().username || '';
+          if (editingId) {
+            soulEntries = soulEntries.map(function (item) {
+              return item.id === editingId ? normalized : item;
+            });
+          } else {
+            soulEntries = [normalized].concat(soulEntries.filter(function (item) {
+              return item.id !== normalized.id;
+            }));
+          }
+        }
+        clearSoulForm();
+        if (!editingId) resetSoulSearch();
+        closeModal(soulModal);
+        renderSoulEntries();
+        toast(editingId ? 'Entry updated.' : 'Entry added.', 'success');
+      }).catch(function (err) {
+        setSoulBusy(false);
+        if (err && err.code === 'invalid_session') {
+          closeModal(soulModal);
+          promptLogin('Your session expired — log in again.');
+          return;
+        }
+        if (err && err.code === 'soul_entry_not_found' && editingId) {
+          editingSoulEntryId = null;
+          soulEntries = soulEntries.filter(function (item) {
+            return item.id !== editingId;
+          });
+          closeModal(soulModal);
+          renderSoulEntries();
+          toast('That entry was already deleted.', 'info');
+          return;
+        }
+        setSoulError(err && err.message ? err.message : (editingId ? 'Could not update your entry. Try again.' : 'Could not save your entry. Try again.'));
+      });
+    });
   }
 
   function normalizeGuidelines(raw) {
@@ -3618,7 +4004,7 @@
     var target = event.target.closest('[data-goto]');
     if (!target) return;
     var name = target.getAttribute('data-goto');
-    if (TAB_NAMES.indexOf(name) < 0) return;
+    if (!isViewName(name)) return;
     activateTab(name);
     if (name === 'qa') showQAList(false);
   });
@@ -3961,6 +4347,7 @@
 
   /* ----------------------------------------------------------------- init */
 
+  renderSoulEntries();
   renderClubs();
   renderNews();
   renderServices();

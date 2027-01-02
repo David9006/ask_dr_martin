@@ -191,10 +191,40 @@
   </section>
 
   <section class="tab-panel" id="panel-services" role="tabpanel" aria-labelledby="tab-services" tabindex="0" hidden>
-    <div class="card panel-card">
+    <div class="card panel-card" id="services-view">
       <h2>Services</h2>
       <p class="panel-lead">Care that fits around your training. Every service starts with a conversation about your goals.</p>
       <div class="grid-3" id="services-grid"></div>
+    </div>
+
+    <div class="card panel-card" id="soul-view" hidden>
+      <div class="panel-head">
+        <div>
+          <h2 id="soul-title">Cultivate Your Soul</h2>
+          <p class="panel-lead">Cultivate your soul with literature from all over the world.</p>
+        </div>
+        <button class="btn ghost" type="button" data-goto="services"><span aria-hidden="true">←</span> All services</button>
+      </div>
+
+      <div class="soul-toolbar">
+        <form class="soul-search" id="soul-search" role="search" novalidate>
+          <span class="search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false">
+              <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/>
+              <path d="M15.5 15.5 21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <label class="visually-hidden" for="soul-search-input">Search entries</label>
+          <input id="soul-search-input" type="search" placeholder="Search entries ..." autocomplete="off">
+        </form>
+        <button class="btn primary" type="button" id="open-soul-entry">Add entry</button>
+      </div>
+
+      <section class="soul-entries" aria-labelledby="soul-entries-title">
+        <h3 id="soul-entries-title">Entries</h3>
+        <p class="soul-empty" id="soul-empty">No entries yet. Use Add entry to create the first one.</p>
+        <ul class="soul-list" id="soul-list"></ul>
+      </section>
     </div>
   </section>
 
@@ -437,6 +467,45 @@
     <div class="modal-actions">
       <button class="btn ghost" type="button" data-close-modal id="cancel-delete">Cancel</button>
       <button class="btn danger" type="button" id="confirm-delete">Delete question</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="soul-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="soul-modal-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close add entry dialog">&times;</button>
+    <h2 id="soul-modal-title">Add an entry</h2>
+    <p class="modal-lead" id="soul-modal-lead">Add a tag and some content to share on the Cultivate Your Soul page.</p>
+    <form id="soul-form" method="post" novalidate>
+      <div class="form-row">
+        <label for="soul-entry-title">Tag</label>
+        <input id="soul-entry-title" name="tag" type="text" maxlength="120" autocomplete="off" placeholder="e.g. Poetry">
+      </div>
+      <div class="form-row">
+        <label for="soul-entry-content">Content</label>
+        <textarea id="soul-entry-content" name="content" rows="4" maxlength="4000" placeholder="Share the passage, book or thought you want to add."></textarea>
+      </div>
+      <p class="form-hint">Your entry will be shared on this page for every reader.</p>
+      <p class="form-error" id="soul-form-error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-close-modal>Cancel</button>
+        <button class="btn primary" type="submit" id="soul-submit">Add entry</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="soul-delete-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="soul-delete-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close delete entry dialog">&times;</button>
+    <h2 id="soul-delete-title">Delete this entry?</h2>
+    <p class="modal-lead">This removes the entry from the Cultivate Your Soul page for everyone. This cannot be undone.</p>
+    <p class="delete-target" id="soul-delete-target" hidden></p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" data-close-modal id="cancel-soul-delete">Cancel</button>
+      <button class="btn danger" type="button" id="confirm-soul-delete">Delete entry</button>
     </div>
   </div>
 </div>
