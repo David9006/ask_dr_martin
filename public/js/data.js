@@ -172,9 +172,9 @@ ADM.news = [
 ADM.services = [
   {
     icon: 'book',
-    name: 'Cultivate Your Soul',
+    name: 'Soul cultivating',
     meta: 'World literature',
-    body: 'Cultivate your soul with literature from all over the world.',
+    body: 'Cultivate your soul with literature and philosophy. It brings enlightenment and inner peace. Read or Edit.',
     view: 'soul'
   },
   {

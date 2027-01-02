@@ -1732,7 +1732,7 @@
     if (soulModalLead) {
       soulModalLead.textContent = entry
         ? 'Update the tag or content for this entry.'
-        : 'Add a tag and some content to share on the Cultivate Your Soul page.';
+        : 'Add a tag and some content to share on the Soul cultivating page.';
     }
     if (soulSubmit) {
       soulSubmit.disabled = soulBusy;
