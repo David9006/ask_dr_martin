@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   -- Account role: 'owner' (the fixed owner account), 'admin' or 'user'.
   role TEXT NOT NULL DEFAULT 'user',
+  -- Timestamp when the account was permanently banned; NULL means active.
+  banned_at TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -99,6 +101,16 @@ CREATE TABLE IF NOT EXISTS soul_entries (
   created_at TEXT NOT NULL
 );
 
+-- News articles added by administrators or the Owner.
+CREATE TABLE IF NOT EXISTS news (
+  id TEXT PRIMARY KEY,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  date TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 -- One-off migration markers and small app-wide metadata.
 CREATE TABLE IF NOT EXISTS app_meta (
   key TEXT PRIMARY KEY,
@@ -116,3 +128,4 @@ CREATE INDEX IF NOT EXISTS club_members_user ON club_members (user_id, status);
 CREATE INDEX IF NOT EXISTS club_members_club ON club_members (club_id, status);
 CREATE INDEX IF NOT EXISTS notifications_user_created ON notifications (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS soul_entries_created ON soul_entries (created_at DESC);
+CREATE INDEX IF NOT EXISTS news_date ON news (date DESC, created_at DESC);

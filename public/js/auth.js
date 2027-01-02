@@ -162,6 +162,14 @@
     });
   }
 
+  function banUser(id) {
+    return request('/api/admin/users/' + encodeURIComponent(id) + '/ban', {
+      method: 'POST'
+    }).then(function (payload) {
+      return payload.user || null;
+    });
+  }
+
   function listQuestions(options) {
     var opts = options || {};
     var query = '?limit=' + (opts.limit || 50) + '&offset=' + (opts.offset || 0);
@@ -415,6 +423,18 @@
     return request('/api/soul-entries/' + encodeURIComponent(id), { method: 'DELETE' });
   }
 
+  function listNews() {
+    return request('/api/news').then(function (payload) {
+      return payload.news || [];
+    });
+  }
+
+  function createNews(article) {
+    return request('/api/news', { method: 'POST', body: article }).then(function (payload) {
+      return payload.article || null;
+    });
+  }
+
   function resolveCity(city) {
     return request('/api/geo/geocode?city=' + encodeURIComponent(city)).then(function (payload) {
       return {
@@ -458,6 +478,7 @@
     updateAccount: updateAccount,
     listAdminUsers: listAdminUsers,
     setUserRole: setUserRole,
+    banUser: banUser,
     listQuestions: listQuestions,
     findQuestion: findQuestion,
     saveAnswer: saveAnswer,
@@ -487,6 +508,8 @@
     createSoulEntry: createSoulEntry,
     updateSoulEntry: updateSoulEntry,
     deleteSoulEntry: deleteSoulEntry,
+    listNews: listNews,
+    createNews: createNews,
     getSettings: getSettings,
     saveSettings: saveSettings
   };

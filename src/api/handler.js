@@ -15,6 +15,7 @@ const USER_ROLE_USER = 'user';
 const USER_ROLE_ADMIN = 'admin';
 const USER_ROLE_OWNER = 'owner';
 const USER_ROLE_COLUMN_SQL = "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'";
+const USER_BANNED_COLUMN_SQL = 'ALTER TABLE users ADD COLUMN banned_at TEXT';
 let userSchemaReady = false;
 
 function normalizeUserRole(value) {
@@ -48,6 +49,16 @@ async function ensureUserSchema(db) {
       .run();
   } catch (err) {
     /* ignore on older SQLite builds that dislike the NOT IN predicate */
+  }
+  try {
+    await db.prepare('SELECT banned_at FROM users LIMIT 1').first();
+  } catch (err) {
+    if (!/no such column/i.test(String(err && err.message))) throw err;
+    try {
+      await db.prepare(USER_BANNED_COLUMN_SQL).run();
+    } catch (alterErr) {
+      if (!/duplicate column/i.test(String(alterErr && alterErr.message))) throw alterErr;
+    }
   }
   const owner = await db.prepare("SELECT id FROM users WHERE role = 'owner' LIMIT 1").first();
   if (!owner) {
@@ -160,6 +171,16 @@ const SOUL_ENTRIES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS soul_entries (
 )`;
 const SOUL_ENTRIES_INDEX_SQL = 'CREATE INDEX IF NOT EXISTS soul_entries_created ON soul_entries (created_at DESC)';
 let soulSchemaReady = false;
+const NEWS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS news (
+  id TEXT PRIMARY KEY,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  date TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)`;
+const NEWS_INDEX_SQL = 'CREATE INDEX IF NOT EXISTS news_date ON news (date DESC, created_at DESC)';
+let newsSchemaReady = false;
 const CLUB_CITY_MIGRATION_KEY = 'clubs.city.normalized.v1';
 
 // The four sample clubs from the textbook are seeded as official, open clubs
@@ -254,6 +275,17 @@ async function ensureSoulSchema(db) {
     /* older SQLite builds may skip the optional index */
   }
   soulSchemaReady = true;
+}
+
+async function ensureNewsSchema(db) {
+  if (newsSchemaReady) return;
+  await ensureTable(db, 'news', NEWS_TABLE_SQL);
+  try {
+    await db.prepare(NEWS_INDEX_SQL).run();
+  } catch (err) {
+    /* older SQLite builds may skip the optional index */
+  }
+  newsSchemaReady = true;
 }
 
 async function seedOfficialClubs(db) {
@@ -382,6 +414,8 @@ export async function handleApi(request, env, options = {}) {
   if (!db) return fail(500, 'db_unbound', 'The D1 binding "DB" is not configured for this deployment.');
 
   try {
+    await ensureUserSchema(db);
+
     if (request.method === 'GET') {
       const membersMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members$/.exec(path);
       if (membersMatch) return await getClubMembers(request, db, membersMatch[1]);
@@ -415,8 +449,8 @@ export async function handleApi(request, env, options = {}) {
       if (soulMatch) return await updateSoulEntry(request, db, soulMatch[1]);
     }
     if (request.method === 'POST') {
-      const notificationReadMatch = /^\/notifications\/([A-Za-z0-9_-]+)\/read$/.exec(path);
-      if (notificationReadMatch) return await markNotificationRead(request, db, notificationReadMatch[1]);
+      const banMatch = /^\/admin\/users\/(\d+)\/ban$/.exec(path);
+      if (banMatch) return await banUser(request, db, banMatch[1]);
       const joinMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/join$/.exec(path);
       if (joinMatch) return await requestJoinClub(request, db, joinMatch[1]);
       const approveMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members\/(\d+)\/approve$/.exec(path);
@@ -462,6 +496,10 @@ export async function handleApi(request, env, options = {}) {
         return await listSoulEntries(request, db);
       case 'POST /soul-entries':
         return await createSoulEntry(request, db);
+      case 'GET /news':
+        return await listNews(request, db);
+      case 'POST /news':
+        return await createNews(request, db);
       case 'GET /geo/reverse':
         return await reverseGeocode(request);
       case 'GET /geo/geocode':
@@ -518,6 +556,8 @@ function publicUser(row) {
     email: row.email,
     username: row.username,
     role: normalizeUserRole(row.role),
+    banned: Boolean(row.banned_at || row.banned),
+    bannedAt: row.banned_at || row.bannedAt || null,
     createdAt: row.created_at || row.createdAt
   };
 }
@@ -567,7 +607,7 @@ async function register(request, db) {
     throw err;
   }
 
-  const user = { id: Number(info.meta.last_row_id), email, username, role, createdAt };
+  const user = { id: Number(info.meta.last_row_id), email, username, role, banned: false, bannedAt: null, createdAt };
   return issueSession(db, user, 201);
 }
 
@@ -587,7 +627,7 @@ async function login(request, db, ip) {
   }
 
   const row = await db
-    .prepare('SELECT id, email, username, password_hash, role, created_at FROM users WHERE email = ? LIMIT 1')
+    .prepare('SELECT id, email, username, password_hash, role, banned_at, created_at FROM users WHERE email = ? LIMIT 1')
     .bind(email)
     .first();
 
@@ -595,6 +635,10 @@ async function login(request, db, ip) {
   if (!valid) {
     noteFailure(throttleKey);
     return fail(401, 'invalid_credentials', 'Wrong email or password.');
+  }
+  if (row.banned_at) {
+    loginFailures.delete(throttleKey);
+    return fail(403, 'account_banned', 'This account has been permanently banned.');
   }
 
   loginFailures.delete(throttleKey);
@@ -619,7 +663,7 @@ async function currentUser(request, db) {
   const tokenHash = await sha256Hex(token);
   const row = await db
     .prepare(
-      `SELECT s.expires_at, u.id, u.email, u.username, u.role, u.created_at
+      `SELECT s.expires_at, u.id, u.email, u.username, u.role, u.banned_at, u.created_at
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`
     )
@@ -629,6 +673,10 @@ async function currentUser(request, db) {
   if (!row) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) {
     await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+    return null;
+  }
+  if (row.banned_at) {
+    await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id).run();
     return null;
   }
   return { ...publicUser(row), tokenHash };
@@ -733,7 +781,7 @@ async function updateAccount(request, db) {
   }
 
   const updated = await db
-    .prepare('SELECT id, email, username, role, created_at FROM users WHERE id = ?')
+    .prepare('SELECT id, email, username, role, banned_at, created_at FROM users WHERE id = ?')
     .bind(row.id)
     .first();
   return json(200, { user: publicUser(updated), passwordChanged });
@@ -750,7 +798,7 @@ async function listAdminUsers(request, db) {
   const url = new URL(request.url);
   const query = String(url.searchParams.get('q') || '').trim().toLowerCase();
   const baseSelect =
-    'SELECT id, email, username, role, created_at FROM users WHERE email != ?';
+    'SELECT id, email, username, role, banned_at, created_at FROM users WHERE email != ?';
   let rows;
   if (query) {
     const like = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
@@ -794,7 +842,7 @@ async function updateUserRole(request, db, id) {
   }
 
   const target = await db
-    .prepare('SELECT id, email, username, role, created_at FROM users WHERE id = ? AND email != ?')
+    .prepare('SELECT id, email, username, role, banned_at, created_at FROM users WHERE id = ? AND email != ?')
     .bind(id, OFFICIAL_EMAIL)
     .first();
   if (!target) return fail(404, 'user_not_found', 'That account does not exist.');
@@ -806,6 +854,9 @@ async function updateUserRole(request, db, id) {
   if (Number(target.id) === Number(actor.id)) {
     return fail(403, 'cannot_change_own_role', 'You cannot change your own account role.');
   }
+  if (target.banned_at) {
+    return fail(403, 'user_banned', 'Banned accounts cannot have their role changed.');
+  }
 
   if (currentRole === nextRole) {
     return json(200, { user: publicUser(target), updated: false });
@@ -816,10 +867,45 @@ async function updateUserRole(request, db, id) {
     .bind(nextRole, target.id)
     .run();
   const updated = await db
-    .prepare('SELECT id, email, username, role, created_at FROM users WHERE id = ?')
+    .prepare('SELECT id, email, username, role, banned_at, created_at FROM users WHERE id = ?')
     .bind(target.id)
     .first();
   return json(200, { user: publicUser(updated), updated: true });
+}
+
+async function banUser(request, db, id) {
+  await ensureUserSchema(db);
+  const actor = await currentUser(request, db);
+  if (!actor) return fail(401, 'invalid_session', 'Please log in again.');
+  if (!isAdminRole(actor.role)) {
+    return fail(403, 'forbidden', 'Only administrators can manage user accounts.');
+  }
+
+  const target = await db
+    .prepare('SELECT id, email, username, role, banned_at, created_at FROM users WHERE id = ? AND email != ?')
+    .bind(id, OFFICIAL_EMAIL)
+    .first();
+  if (!target) return fail(404, 'user_not_found', 'That account does not exist.');
+
+  const targetRole = normalizeUserRole(target.role);
+  if (targetRole === USER_ROLE_OWNER || normalizeEmail(target.email) === OWNER_EMAIL) {
+    return fail(403, 'owner_cannot_be_banned', 'The owner account cannot be banned.');
+  }
+  if (Number(target.id) === Number(actor.id)) {
+    return fail(403, 'cannot_ban_self', 'You cannot ban your own account.');
+  }
+  if (target.banned_at) {
+    return json(200, { user: publicUser(target), banned: true, alreadyBanned: true });
+  }
+
+  const now = new Date().toISOString();
+  await db.prepare('UPDATE users SET banned_at = ? WHERE id = ?').bind(now, target.id).run();
+  await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(target.id).run();
+  const updated = await db
+    .prepare('SELECT id, email, username, role, banned_at, created_at FROM users WHERE id = ?')
+    .bind(target.id)
+    .first();
+  return json(200, { user: publicUser(updated), banned: true });
 }
 
 /* ---------------------------------------------------------------- answers */
@@ -901,6 +987,7 @@ function mapPublicAnswer(row, viewerId) {
     question: row.question,
     answer: mine ? row.answer : stripGreeting(row.answer),
     author: row.username,
+    authorRole: normalizeUserRole(row.author_role),
     mine,
     guidelines: parseGuidelines(row.guidelines),
     threadId: row.thread_id || null,
@@ -934,7 +1021,7 @@ async function findDuplicateAnswer(db, question) {
 
   return db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -969,7 +1056,7 @@ async function listPublicQuestions(request, db) {
   const [{ results }, count] = await Promise.all([
     db
       .prepare(
-        `SELECT a.id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, a.user_id, u.username, g.content AS guidelines
+        `SELECT a.id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, a.user_id, u.username, u.role AS author_role, g.content AS guidelines
          FROM answers a
          JOIN users u ON u.id = a.user_id
          LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1083,7 +1170,7 @@ async function saveAnswer(request, db) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1135,7 +1222,7 @@ async function saveAnswerGuidelines(request, db, id) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1200,7 +1287,7 @@ async function reanswerAnswer(request, db, id) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1217,7 +1304,7 @@ async function listFollowUps(request, db, threadId) {
   const user = await currentUser(request, db);
   const { results } = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1276,7 +1363,7 @@ async function saveFollowUp(request, db, threadId) {
 
   const row = await db
     .prepare(
-      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, g.content AS guidelines
+      `SELECT a.id, a.user_id, a.question, a.answer, a.reanswer_count, a.thread_id, a.created_at, u.username, u.role AS author_role, g.content AS guidelines
        FROM answers a
        JOIN users u ON u.id = a.user_id
        LEFT JOIN answer_guidelines g ON g.answer_id = a.id
@@ -1328,7 +1415,7 @@ function cleanMultiline(value) {
 }
 
 const CLUB_ROW_SELECT = `SELECT c.id, c.user_id, c.name, c.mode, c.city, c.level, c.schedule, c.place,
-        c.blurb, c.visibility, c.invite_token, c.created_at, u.username,
+        c.blurb, c.visibility, c.invite_token, c.created_at, u.username, u.role AS author_role,
         (SELECT count(*) FROM club_members m WHERE m.club_id = c.id AND m.status = 'active') AS member_count,
         (SELECT count(*) FROM club_members m WHERE m.club_id = c.id AND m.status = 'pending') AS pending_count,
         vm.role AS my_role, vm.status AS my_status
@@ -1361,6 +1448,7 @@ function mapClub(row, viewerId) {
     // The share link is only handed back to the club owner.
     inviteToken: isOwner ? row.invite_token || '' : '',
     author: row.username || '',
+    authorRole: normalizeUserRole(row.author_role),
     mine: isOwner,
     memberCount: Number(row.member_count) || 0,
     pendingCount: canManage ? Number(row.pending_count) || 0 : 0,
@@ -1657,7 +1745,7 @@ async function buildMembersPayload(db, clubId, viewer) {
   const [{ results: memberRows }, pendingResult, clubRow] = await Promise.all([
     db
       .prepare(
-        `SELECT m.user_id, m.role, m.created_at, u.username
+        `SELECT m.user_id, m.role, m.created_at, u.username, u.role AS account_role
          FROM club_members m
          JOIN users u ON u.id = m.user_id
          WHERE m.club_id = ? AND m.status = 'active'
@@ -1668,7 +1756,7 @@ async function buildMembersPayload(db, clubId, viewer) {
     canManage
       ? db
           .prepare(
-            `SELECT m.user_id, m.created_at, u.username
+            `SELECT m.user_id, m.created_at, u.username, u.role AS account_role
              FROM club_members m
              JOIN users u ON u.id = m.user_id
              WHERE m.club_id = ? AND m.status = 'pending'
@@ -1689,6 +1777,7 @@ async function buildMembersPayload(db, clubId, viewer) {
     members: (memberRows || []).map((row) => ({
       userId: Number(row.user_id),
       username: row.username,
+      accountRole: normalizeUserRole(row.account_role),
       role: row.role,
       isSelf: Boolean(viewerId && Number(row.user_id) === viewerId),
       joinedAt: row.created_at
@@ -1696,6 +1785,7 @@ async function buildMembersPayload(db, clubId, viewer) {
     pending: ((pendingResult && pendingResult.results) || []).map((row) => ({
       userId: Number(row.user_id),
       username: row.username,
+      accountRole: normalizeUserRole(row.account_role),
       isSelf: Boolean(viewerId && Number(row.user_id) === viewerId),
       requestedAt: row.created_at
     }))
@@ -2342,6 +2432,7 @@ function mapSoulEntry(row, viewerId) {
     title: row.title,
     content: row.content,
     author: row.username || '',
+    authorRole: normalizeUserRole(row.author_role),
     mine: Boolean(viewerId && Number(viewerId) === Number(row.user_id)),
     createdAt: row.created_at
   };
@@ -2353,7 +2444,7 @@ async function listSoulEntries(request, db) {
   const viewerId = user ? user.id : 0;
   const { results } = await db
     .prepare(
-      `SELECT e.id, e.user_id, e.title, e.content, e.created_at, u.username
+      `SELECT e.id, e.user_id, e.title, e.content, e.created_at, u.username, u.role AS author_role
        FROM soul_entries e
        JOIN users u ON u.id = e.user_id
        ORDER BY e.created_at DESC, e.id DESC
@@ -2410,6 +2501,7 @@ async function createSoulEntry(request, db) {
       title: parsed.title,
       content: parsed.content,
       author: user.username,
+      authorRole: normalizeUserRole(user.role),
       mine: true,
       createdAt: now
     }
@@ -2445,6 +2537,7 @@ async function updateSoulEntry(request, db, id) {
       title: parsed.title,
       content: parsed.content,
       author: user.username,
+      authorRole: normalizeUserRole(user.role),
       mine: true,
       createdAt: existing.created_at
     }
@@ -2464,6 +2557,103 @@ async function deleteSoulEntry(request, db, id) {
 
   await db.prepare('DELETE FROM soul_entries WHERE id = ? AND user_id = ?').bind(id, user.id).run();
   return json(200, { ok: true, id });
+}
+
+/* ------------------------------------------------------------------ news */
+
+const MAX_NEWS_TITLE = 200;
+const MAX_NEWS_BODY = 12000;
+const NEWS_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function normalizeNewsDate(value) {
+  const raw = cleanSingleLine(value);
+  if (!raw) return new Date().toISOString().slice(0, 10);
+  if (!NEWS_DATE_RE.test(raw)) return '';
+  const parsed = new Date(`${raw}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== raw) return '';
+  return raw;
+}
+
+function mapNewsArticle(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    body: row.body,
+    date: row.date,
+    createdAt: row.created_at
+  };
+}
+
+async function listNews(request, db) {
+  await ensureNewsSchema(db);
+  const { results } = await db
+    .prepare(
+      `SELECT id, title, body, date, created_at
+       FROM news
+       ORDER BY date DESC, created_at DESC, id DESC
+       LIMIT 500`
+    )
+    .all();
+  return json(200, { news: (results || []).map(mapNewsArticle) });
+}
+
+function parseNewsInput(body) {
+  const title = cleanSingleLine(body.title);
+  if (!title) return { error: { code: 'invalid_news_title', message: 'Enter a title for the news article.' } };
+  if (title.length > MAX_NEWS_TITLE) {
+    return {
+      error: {
+        code: 'invalid_news_title',
+        message: `Keep the title to ${MAX_NEWS_TITLE} characters or fewer.`
+      }
+    };
+  }
+  const content = cleanMultiline(body.body);
+  if (!content) return { error: { code: 'invalid_news_body', message: 'Write the news article content.' } };
+  if (content.length > MAX_NEWS_BODY) {
+    return {
+      error: {
+        code: 'invalid_news_body',
+        message: `Keep the article to ${MAX_NEWS_BODY} characters or fewer.`
+      }
+    };
+  }
+  const date = normalizeNewsDate(body.date);
+  if (!date) return { error: { code: 'invalid_news_date', message: 'Choose a valid date for the article.' } };
+  return { title, content, date };
+}
+
+async function createNews(request, db) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+  if (!isAdminRole(user.role)) {
+    return fail(403, 'forbidden', 'Only administrators and the Owner can add news articles.');
+  }
+
+  const body = await readJson(request);
+  const parsed = parseNewsInput(body);
+  if (parsed.error) return fail(400, parsed.error.code, parsed.error.message);
+
+  await ensureNewsSchema(db);
+  const now = new Date().toISOString();
+  const id = `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  await db
+    .prepare(
+      `INSERT INTO news (id, created_by, title, body, date, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    .bind(id, user.id, parsed.title, parsed.content, parsed.date, now)
+    .run();
+
+  return json(201, {
+    article: {
+      id,
+      title: parsed.title,
+      body: parsed.content,
+      date: parsed.date,
+      createdAt: now
+    }
+  });
 }
 
 /* --------------------------------------------------------------- settings */

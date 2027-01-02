@@ -51,6 +51,15 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
     });
   }
+  function normalizeAccountRole(role) {
+    return role === 'owner' || role === 'admin' ? role : 'user';
+  }
+  function userNameHtml(username, role) {
+    var text = String(username == null ? '' : username);
+    if (!text) return '';
+    var normalized = normalizeAccountRole(role);
+    return '<span class="role-name role-' + normalized + '">' + escapeHtml(text) + '</span>';
+  }
   function readJSON(key, fallback) {
     try {
       var raw = localStorage.getItem(key);
@@ -156,6 +165,7 @@
     setSoulView(false);
     if (name === 'clubs') ensureClubLocation();
     if (name === 'home') fitLatestPreview();
+    refreshNewsToggles(tabPanels[name]);
     syncHeroPlaceholder();
 
     if (!options || options.updateHash !== false) replaceHash(name);
@@ -323,6 +333,7 @@
     if (err.code === 'invalid_password') return 'Use a password with at least 8 characters.';
     if (err.code === 'invalid_username') return 'Use 3-20 letters, numbers, dots, dashes or underscores.';
     if (err.code === 'username_taken') return 'That username is taken — pick another one.';
+    if (err.code === 'account_banned') return 'This account has been permanently banned.';
     return err.message || 'Something went wrong. Please try again.';
   }
 
@@ -368,8 +379,16 @@
   var appliedUserId;
 
   function accountRole(user) {
-    if (!user) return 'user';
-    return user.role === 'owner' || user.role === 'admin' ? user.role : 'user';
+    return normalizeAccountRole(user && user.role);
+  }
+
+  function canAddNews(user) {
+    return Boolean(user) && accountRole(user) !== 'user';
+  }
+
+  function syncNewsAccess(user) {
+    if (!newsAddButton) return;
+    newsAddButton.hidden = !canAddNews(user);
   }
 
   function applyAccountRoleName(user) {
@@ -403,6 +422,7 @@
       accountPanel.title = user.email;
       applyAccountRoleName(user);
       syncSettingsAccess(user);
+      syncNewsAccess(user);
       if (identityChanged) {
         notifications = [];
         notificationsLoaded = false;
@@ -420,11 +440,7 @@
 
     applyAccountRoleName(null);
     syncSettingsAccess(null);
-    notifications = [];
-    notificationsLoaded = false;
-    notificationKnown = null;
-    setNotificationPanel(false);
-    renderNotifications();
+    syncNewsAccess(null);
     renderQAList();
     renderHome();
     renderClubInvitePanel();
@@ -865,6 +881,18 @@
   // Set when the page is opened from a private club's invite link.
   var clubInvite = { id: '', token: '', club: null, invited: false, busy: false };
   var newsList = $('#news-list');
+  var newsAddButton = $('#open-add-news');
+  var newsModal = $('#news-modal');
+  var newsForm = $('#news-form');
+  var newsTitleInput = $('#news-title');
+  var newsDateInput = $('#news-date');
+  var newsBodyInput = $('#news-body');
+  var newsFormError = $('#news-form-error');
+  var newsSubmit = $('#news-submit');
+  var remoteNews = [];
+  var newsLoadRun = 0;
+  var newsBusy = false;
+  var expandedNews = {};
   var servicesGrid = $('#services-grid');
   var soulForm = $('#soul-form');
   var soulModal = $('#soul-modal');
@@ -1055,7 +1083,7 @@
         '<article class="item club-card' + (nearby ? ' is-nearby' : '') + (isOwner ? ' is-mine' : '') + (isJoined ? ' is-joined' : '') + '" data-club-id="' + escapeHtml(club.id) + '">' +
           '<div class="club-badges">' + badges.join('') + '</div>' +
           '<h3>' + escapeHtml(club.name) + '</h3>' +
-          (club.author ? '<p class="item-meta club-host">Hosted by ' + escapeHtml(club.author) + '</p>' : '') +
+          (club.author ? '<p class="item-meta club-host">Hosted by ' + (club.authorRole ? userNameHtml(club.author, club.authorRole) : escapeHtml(club.author)) + '</p>' : '') +
           '<dl class="meta">' +
             '<div><dt>When</dt><dd>' + escapeHtml(club.schedule || 'Flexible') + '</dd></div>' +
             '<div><dt>Where</dt><dd>' + escapeHtml(clubWhere(club)) + '</dd></div>' +
@@ -1112,7 +1140,7 @@
         '<span class="badge private">Private club</span>' +
         '<h3>' + escapeHtml(club.name) + '</h3>' +
       '</div>' +
-      (club.author ? '<p class="club-host">Hosted by ' + escapeHtml(club.author) + '</p>' : '') +
+      (club.author ? '<p class="club-host">Hosted by ' + (club.authorRole ? userNameHtml(club.author, club.authorRole) : escapeHtml(club.author)) + '</p>' : '') +
       '<dl class="meta">' +
         '<div><dt>When</dt><dd>' + escapeHtml(club.schedule || 'Flexible') + '</dd></div>' +
         '<div><dt>Where</dt><dd>' + escapeHtml(clubWhere(club)) + '</dd></div>' +
@@ -1457,7 +1485,7 @@
       if (pending.length) {
         html += '<ul class="member-list">' + pending.map(function (request) {
           return '<li class="member-item">' +
-            '<div class="member-who"><strong>' + escapeHtml(request.username) + '</strong>' +
+            '<div class="member-who"><strong>' + userNameHtml(request.username, request.accountRole) + '</strong>' +
               '<span class="member-you">Requested ' + escapeHtml(formatDate(request.requestedAt, true)) + '</span></div>' +
             '<div class="member-actions">' +
               '<button class="btn primary small" type="button" data-approve-member="' + request.userId + '">Approve</button>' +
@@ -1489,7 +1517,7 @@
             '</div>';
         }
         return '<li class="member-item">' +
-          '<div class="member-who"><strong>' + escapeHtml(member.username) + '</strong>' +
+          '<div class="member-who"><strong>' + userNameHtml(member.username, member.accountRole) + '</strong>' +
             (member.isSelf ? '<span class="member-you">(you)</span>' : '') +
             '<span class="member-role ' + role + '">' + roleLabel + '</span></div>' +
           controls +
@@ -1610,18 +1638,241 @@
     openModal(clubDeleteModal);
   }
 
+  function normalizeNewsArticle(raw, fallbackId) {
+    if (!raw || typeof raw !== 'object') return null;
+    var title = String(raw.title == null ? '' : raw.title).trim();
+    var body = String(raw.body == null ? '' : raw.body).replace(/\r\n?/g, '\n').trim();
+    if (!title || !body) return null;
+    return {
+      id: raw.id ? String(raw.id) : fallbackId,
+      date: raw.date ? String(raw.date) : '',
+      title: title,
+      body: body,
+      createdAt: raw.createdAt ? String(raw.createdAt) : ''
+    };
+  }
+
+  function newsTimeValue(item) {
+    var parsed = new Date(item.createdAt || item.date || '').getTime();
+    return isNaN(parsed) ? 0 : parsed;
+  }
+
+  function allNews() {
+    var items = [];
+    var seen = {};
+    remoteNews.forEach(function (item) {
+      if (!item || seen[item.id]) return;
+      seen[item.id] = true;
+      items.push(item);
+    });
+    (ADM.news || []).forEach(function (raw, index) {
+      var item = normalizeNewsArticle(raw, 'seed-news-' + index);
+      if (!item || seen[item.id]) return;
+      seen[item.id] = true;
+      items.push(item);
+    });
+    items.sort(function (left, right) {
+      var leftDate = String(left.date || '');
+      var rightDate = String(right.date || '');
+      if (leftDate !== rightDate) return leftDate < rightDate ? 1 : -1;
+      return newsTimeValue(right) - newsTimeValue(left);
+    });
+    return items;
+  }
+
+  function newsArticleHtml(item) {
+    var expanded = Boolean(expandedNews[item.id]);
+    return (
+      '<li class="news-item" data-news-id="' + escapeHtml(item.id) + '">' +
+        '<time datetime="' + escapeHtml(item.date) + '">' + escapeHtml(formatDate(item.date, true)) + '</time>' +
+        '<h3>' + escapeHtml(item.title) + '</h3>' +
+        '<p class="news-body' + (expanded ? '' : ' is-collapsed') + '">' + escapeHtml(item.body) + '</p>' +
+        '<button class="btn ghost small news-toggle" type="button" data-news-toggle="' + escapeHtml(item.id) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" hidden>' + (expanded ? 'Show less' : 'Read more') + '</button>' +
+      '</li>'
+    );
+  }
+
+  function measureNewsBodyHeight(body) {
+    var collapsed = body.classList.contains('is-collapsed');
+    if (collapsed) body.classList.remove('is-collapsed');
+    var height = body.scrollHeight;
+    if (collapsed) body.classList.add('is-collapsed');
+    return height;
+  }
+
+  function refreshNewsToggles(scope) {
+    var root = scope || document;
+    if (!root || !root.querySelectorAll) return;
+    $$('.news-item', root).forEach(function (item) {
+      var body = $('.news-body', item);
+      var toggle = $('.news-toggle', item);
+      if (!body || !toggle) return;
+      if (!body.getClientRects().length) return;
+      var style = window.getComputedStyle(body);
+      var lineHeight = parseFloat(style.lineHeight);
+      if (!isFinite(lineHeight) || lineHeight <= 0) {
+        lineHeight = parseFloat(style.fontSize) * 1.65 || 22;
+      }
+      var fullHeight = measureNewsBodyHeight(body);
+      var id = item.getAttribute('data-news-id') || '';
+      var expanded = Boolean(expandedNews[id]);
+      var overflows = fullHeight > lineHeight * 15 + 1;
+      if (!overflows) {
+        if (id) delete expandedNews[id];
+        body.classList.remove('is-collapsed');
+        toggle.hidden = true;
+        toggle.textContent = 'Read more';
+        toggle.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      body.classList.toggle('is-collapsed', !expanded);
+      toggle.hidden = false;
+      toggle.textContent = expanded ? 'Show less' : 'Read more';
+      toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    });
+  }
+
   function renderNews() {
     if (!newsList) return;
-    newsList.innerHTML = ADM.news.map(function (item) {
-      return (
-        '<li class="news-item">' +
-          '<time datetime="' + escapeHtml(item.date) + '">' + escapeHtml(formatDate(item.date, true)) + '</time>' +
-          '<h3>' + escapeHtml(item.title) + '</h3>' +
-          '<p>' + escapeHtml(item.body) + '</p>' +
-        '</li>'
-      );
-    }).join('');
+    newsList.innerHTML = allNews().map(newsArticleHtml).join('');
+    refreshNewsToggles(newsList);
   }
+
+  function loadNews() {
+    if (!ADM.auth || typeof ADM.auth.listNews !== 'function') {
+      renderNews();
+      return;
+    }
+    newsLoadRun += 1;
+    var run = newsLoadRun;
+    ADM.auth.listNews().then(function (list) {
+      if (run !== newsLoadRun) return;
+      remoteNews = (Array.isArray(list) ? list : []).map(function (item, index) {
+        return normalizeNewsArticle(item, 'remote-news-' + index);
+      }).filter(Boolean);
+      renderNews();
+      renderHome();
+    }).catch(function () {
+      if (run !== newsLoadRun) return;
+      renderNews();
+      renderHome();
+    });
+  }
+
+  function setNewsError(message) {
+    if (!newsFormError) return;
+    newsFormError.textContent = message || '';
+    newsFormError.hidden = !message;
+  }
+
+  function setNewsBusy(busy) {
+    newsBusy = Boolean(busy);
+    if (!newsSubmit) return;
+    newsSubmit.disabled = newsBusy;
+    newsSubmit.textContent = newsBusy ? 'Publishing…' : 'Publish news';
+  }
+
+  function todayDateValue() {
+    var now = new Date();
+    var month = String(now.getMonth() + 1).padStart(2, '0');
+    var day = String(now.getDate()).padStart(2, '0');
+    return now.getFullYear() + '-' + month + '-' + day;
+  }
+
+  function openNewsModal() {
+    if (!canAddNews(ADM.auth.getUser())) {
+      toast('Only administrators and the Owner can add news articles.', 'error');
+      return;
+    }
+    if (newsForm) newsForm.reset();
+    if (newsDateInput) newsDateInput.value = todayDateValue();
+    setNewsError('');
+    setNewsBusy(false);
+    openModal(newsModal);
+  }
+
+  if (newsAddButton) {
+    newsAddButton.addEventListener('click', openNewsModal);
+  }
+
+  if (newsForm) {
+    newsForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (newsBusy) return;
+      if (!canAddNews(ADM.auth.getUser())) {
+        closeModal(newsModal);
+        toast('Only administrators and the Owner can add news articles.', 'error');
+        return;
+      }
+      var title = newsTitleInput ? newsTitleInput.value.trim() : '';
+      var articleBody = newsBodyInput ? newsBodyInput.value.trim() : '';
+      var date = newsDateInput ? newsDateInput.value.trim() : '';
+      setNewsError('');
+      if (!title) {
+        setNewsError('Enter a title for the news article.');
+        if (newsTitleInput) newsTitleInput.focus();
+        return;
+      }
+      if (title.length > 200) {
+        setNewsError('Keep the title to 200 characters or fewer.');
+        if (newsTitleInput) newsTitleInput.focus();
+        return;
+      }
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        setNewsError('Choose a valid date for the article.');
+        if (newsDateInput) newsDateInput.focus();
+        return;
+      }
+      if (!articleBody) {
+        setNewsError('Write the news article content.');
+        if (newsBodyInput) newsBodyInput.focus();
+        return;
+      }
+      if (articleBody.length > 12000) {
+        setNewsError('Keep the article to 12000 characters or fewer.');
+        if (newsBodyInput) newsBodyInput.focus();
+        return;
+      }
+
+      setNewsBusy(true);
+      ADM.auth.createNews({ title: title, body: articleBody, date: date }).then(function (article) {
+        setNewsBusy(false);
+        var normalized = normalizeNewsArticle(article, 'news-' + Date.now());
+        if (normalized) {
+          remoteNews = [normalized].concat(remoteNews.filter(function (item) {
+            return item.id !== normalized.id;
+          }));
+        }
+        closeModal(newsModal);
+        renderNews();
+        renderHome();
+        toast('News article published.', 'success');
+      }).catch(function (err) {
+        setNewsBusy(false);
+        if (err && err.code === 'invalid_session') {
+          closeModal(newsModal);
+          promptLogin('Your session expired — log in again to add news.');
+          return;
+        }
+        if (err && err.code === 'forbidden') {
+          closeModal(newsModal);
+          toast(err.message || 'Only administrators and the Owner can add news articles.', 'error');
+          return;
+        }
+        setNewsError(err && err.message ? err.message : 'Could not publish the article. Try again.');
+      });
+    });
+  }
+
+  document.addEventListener('click', function (event) {
+    var toggle = event.target.closest('[data-news-toggle]');
+    if (!toggle) return;
+    var id = toggle.getAttribute('data-news-toggle');
+    if (!id) return;
+    if (expandedNews[id]) delete expandedNews[id];
+    else expandedNews[id] = true;
+    refreshNewsToggles();
+  });
 
   function renderServices() {
     if (!servicesGrid) return;
@@ -1653,6 +1904,7 @@
       title: title,
       content: content,
       author: raw.author ? String(raw.author) : '',
+      authorRole: normalizeAccountRole(raw.authorRole),
       mine: Boolean(raw.mine),
       createdAt: raw.createdAt || new Date().toISOString()
     };
@@ -1685,9 +1937,9 @@
         : 'No entries yet. Use Add entry to create the first one.';
     }
     soulList.innerHTML = visible.map(function (entry) {
-      var meta = entry.mine ? 'You' : (entry.author || 'Reader');
+      var metaHtml = entry.mine ? 'You' : userNameHtml(entry.author || 'Reader', entry.authorRole);
       var date = formatDate(entry.createdAt, true);
-      if (date) meta += ' · ' + date;
+      if (date) metaHtml += ' · ' + escapeHtml(date);
       var actions = entry.mine
         ? '<div class="soul-entry-actions">' +
             '<button class="btn ghost small" type="button" data-edit-soul="' + escapeHtml(entry.id) + '">Edit</button>' +
@@ -1698,7 +1950,7 @@
         '<li class="soul-entry">' +
           '<div class="soul-entry-head">' +
             '<h4 class="soul-entry-tag">' + escapeHtml(entry.title) + '</h4>' +
-            '<span class="soul-entry-meta">' + escapeHtml(meta) + '</span>' +
+            '<span class="soul-entry-meta">' + metaHtml + '</span>' +
           '</div>' +
           '<p class="soul-entry-content">' + escapeHtml(entry.content) + '</p>' +
           actions +
@@ -1935,6 +2187,7 @@
         if (normalized) {
           normalized.mine = true;
           normalized.author = normalized.author || currentSoulUser().username || '';
+          normalized.authorRole = normalized.authorRole || accountRole(currentSoulUser());
           if (editingId) {
             soulEntries = soulEntries.map(function (item) {
               return item.id === editingId ? normalized : item;
@@ -2514,6 +2767,10 @@
   var adminUsers = [];
   var adminUsersBusy = false;
   var adminUsersRun = 0;
+  var banUserModal = $('#ban-user-modal');
+  var banUserTarget = $('#ban-user-target');
+  var confirmBanUserButton = $('#confirm-ban-user');
+  var pendingBanUser = null;
   var accountForm = $('#account-form');
   var accountSignedOut = $('#account-signed-out');
   var accountUsernameInput = $('#account-username');
@@ -2586,6 +2843,14 @@
     }
   }
 
+  function setAdminUsersBusy(busy) {
+    adminUsersBusy = Boolean(busy);
+    if (!adminUsersBody) return;
+    $$('select, button', adminUsersBody).forEach(function (el) {
+      el.disabled = adminUsersBusy;
+    });
+  }
+
   function renderAdminUsers() {
     if (!adminUsersBody) return;
     if (!adminUsers.length) {
@@ -2596,27 +2861,48 @@
     adminUsersBody.innerHTML = adminUsers.map(function (item) {
       var role = accountRole(item);
       var isSelf = me && Number(me.id) === Number(item.id);
+      var isBanned = Boolean(item.banned);
       var actions = '<span class="role-badge ' + role + '">' + escapeHtml(accountRoleLabel(role)) + '</span>';
+      if (isBanned) {
+        actions += '<span class="role-badge banned">Banned</span>';
+      }
       if (isSelf) {
         actions += '<span class="member-you">(you)</span>';
-      } else if (role !== 'owner') {
-        var nextRole = role === 'admin' ? 'user' : 'admin';
+      } else if (role !== 'owner' && !isBanned) {
         actions +=
-          '<button class="btn ghost small" type="button" data-user-role="' + nextRole +
-          '" data-user-id="' + escapeHtml(item.id) + '">' +
-            (nextRole === 'admin' ? 'Make admin' : 'Make user') +
-          '</button>';
+          '<select class="member-role-select" data-user-role-select="' + escapeHtml(item.id) + '" data-previous-role="' + role + '" aria-label="Role for ' + escapeHtml(item.username || '') + '">' +
+            '<option value="user"' + (role === 'user' ? ' selected' : '') + '>User</option>' +
+            '<option value="admin"' + (role === 'admin' ? ' selected' : '') + '>Admin</option>' +
+          '</select>' +
+          '<button class="btn ghost small danger" type="button" data-ban-user="' + escapeHtml(item.id) + '">Ban</button>';
       }
       return (
-        '<div class="admin-user">' +
+        '<div class="admin-user' + (isBanned ? ' is-banned' : '') + '">' +
           '<div class="admin-user-who">' +
-            '<span class="admin-user-name">' + escapeHtml(item.username || '') + '</span>' +
+            '<span class="admin-user-name">' + userNameHtml(item.username || '', role) + '</span>' +
             '<span class="admin-user-email">' + escapeHtml(item.email || '') + '</span>' +
           '</div>' +
           '<div class="admin-user-actions">' + actions + '</div>' +
         '</div>'
       );
     }).join('');
+  }
+
+  function openBanUserConfirm(item) {
+    if (!item || item.banned || accountRole(item) === 'owner') return;
+    var me = ADM.auth.getUser();
+    if (me && Number(me.id) === Number(item.id)) return;
+    pendingBanUser = item;
+    if (banUserTarget) {
+      var label = (item.username || '') + (item.email ? ' · ' + item.email : '');
+      banUserTarget.textContent = label;
+      banUserTarget.hidden = !label;
+    }
+    if (confirmBanUserButton) {
+      confirmBanUserButton.disabled = false;
+      confirmBanUserButton.textContent = 'Ban user';
+    }
+    openModal(banUserModal);
   }
 
   function loadAdminUsers() {
@@ -2705,16 +2991,13 @@
   });
 
   if (adminUsersBody) {
-    adminUsersBody.addEventListener('click', function (event) {
-      var button = event.target.closest('[data-user-role]');
-      if (!button || adminUsersBusy) return;
-      var userId = button.getAttribute('data-user-id');
-      var nextRole = button.getAttribute('data-user-role');
+    adminUsersBody.addEventListener('change', function (event) {
+      var select = event.target.closest('[data-user-role-select]');
+      if (!select || adminUsersBusy) return;
+      var userId = select.getAttribute('data-user-role-select');
+      var nextRole = select.value;
       if (!userId || (nextRole !== 'admin' && nextRole !== 'user')) return;
-      adminUsersBusy = true;
-      $$('button', adminUsersBody).forEach(function (btn) {
-        btn.disabled = true;
-      });
+      setAdminUsersBusy(true);
       ADM.auth.setUserRole(userId, nextRole).then(function (updated) {
         adminUsersBusy = false;
         if (updated) {
@@ -2734,12 +3017,71 @@
           toast('The owner account\'s role cannot be changed.', 'error');
         } else if (err && err.code === 'cannot_change_own_role') {
           toast('You cannot change your own account role.', 'error');
+        } else if (err && err.code === 'user_banned') {
+          toast('Banned accounts cannot be changed.', 'error');
         } else if (err && err.code === 'forbidden') {
           toast('Only administrators can manage accounts.', 'error');
         } else if (err && err.code === 'invalid_session') {
           toast('Your session expired — log in again to manage accounts.', 'error');
         } else {
           toast(err && err.message ? err.message : 'Could not update the account role. Try again.', 'error');
+        }
+      });
+    });
+
+    adminUsersBody.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-ban-user]');
+      if (!button || adminUsersBusy) return;
+      var userId = button.getAttribute('data-ban-user');
+      var target = adminUsers.filter(function (item) {
+        return Number(item.id) === Number(userId);
+      })[0];
+      if (target) openBanUserConfirm(target);
+    });
+  }
+
+  if (confirmBanUserButton) {
+    confirmBanUserButton.addEventListener('click', function () {
+      if (!pendingBanUser || confirmBanUserButton.disabled) return;
+      var target = pendingBanUser;
+      confirmBanUserButton.disabled = true;
+      confirmBanUserButton.textContent = 'Banning…';
+      setAdminUsersBusy(true);
+      ADM.auth.banUser(target.id).then(function (updated) {
+        adminUsersBusy = false;
+        pendingBanUser = null;
+        if (updated) {
+          adminUsers = adminUsers.map(function (item) {
+            return Number(item.id) === Number(updated.id) ? updated : item;
+          });
+        }
+        closeModal(banUserModal);
+        renderAdminUsers();
+        toast('Account permanently banned.', 'success');
+      }).catch(function (err) {
+        adminUsersBusy = false;
+        setAdminUsersBusy(false);
+        confirmBanUserButton.disabled = false;
+        confirmBanUserButton.textContent = 'Ban user';
+        if (err && err.code === 'invalid_session') {
+          pendingBanUser = null;
+          closeModal(banUserModal);
+          toast('Your session expired — log in again to manage accounts.', 'error');
+          return;
+        }
+        if (err && err.code === 'owner_cannot_be_banned') {
+          toast('The owner account cannot be banned.', 'error');
+        } else if (err && err.code === 'cannot_ban_self') {
+          toast('You cannot ban your own account.', 'error');
+        } else if (err && err.code === 'forbidden') {
+          toast('Only administrators can manage accounts.', 'error');
+        } else if (err && err.code === 'user_not_found') {
+          closeModal(banUserModal);
+          pendingBanUser = null;
+          toast('That account no longer exists.', 'info');
+          loadAdminUsers();
+        } else {
+          toast(err && err.message ? err.message : 'Could not ban the account. Try again.', 'error');
         }
       });
     });
@@ -3048,9 +3390,9 @@
     return escapeHtml(source);
   }
 
-  function answerHead(question, eyebrow) {
+  function answerHead(question, eyebrow, eyebrowHtml) {
     return (
-      '<p class="answer-eyebrow">' + escapeHtml(eyebrow) + '</p>' +
+      '<p class="answer-eyebrow">' + (eyebrowHtml || escapeHtml(eyebrow)) + '</p>' +
       '<h3 class="answer-question">' + formatQuestion(question) + '</h3>'
     );
   }
@@ -3158,7 +3500,9 @@
       question: opts.question || '',
       text: opts.text || '',
       eyebrow: opts.eyebrow || 'Dr. Martin answers',
+      eyebrowHtml: opts.eyebrowHtml || '',
       meta: opts.meta || '',
+      metaHtml: opts.metaHtml || '',
       guidelines: guidelines,
       canModify: canModify,
       localOnly: localOnly,
@@ -3192,6 +3536,9 @@
       question: followUp.question || '',
       text: followUp.answer || '',
       eyebrow: followUp.mine ? 'Your follow-up' : 'Follow-up · ' + (followUp.author || 'reader'),
+      eyebrowHtml: followUp.mine
+        ? ''
+        : escapeHtml('Follow-up · ') + userNameHtml(followUp.author || 'reader', followUp.authorRole),
       meta: 'Answered by Dr. Martin · ' + formatDate(followUp.createdAt),
       guidelines: guidelines,
       canModify: Boolean(followUp.mine),
@@ -3212,7 +3559,11 @@
     var classes = 'thread-entry ' + (entry.isFollowUp ? 'thread-followup' : 'thread-root') +
       (entry.busy ? ' is-busy' : '');
     var html = '<article class="' + classes + '" data-entry-key="' + escapeHtml(entry.key) + '">' +
-      answerHead(entry.question, entry.eyebrow || (entry.isFollowUp ? 'Your follow-up' : 'Dr. Martin answers'));
+      answerHead(
+        entry.question,
+        entry.eyebrow || (entry.isFollowUp ? 'Your follow-up' : 'Dr. Martin answers'),
+        entry.eyebrowHtml
+      );
     if (entry.busy) {
       html +=
         '<div class="typing" role="status">' +
@@ -3226,7 +3577,7 @@
     } else {
       html +=
         '<div class="answer-body">' + formatAnswer(entry.text) + '</div>' +
-        '<div class="answer-foot"><span>' + escapeHtml(entry.meta || '') + '</span>' +
+        '<div class="answer-foot"><span>' + (entry.metaHtml || escapeHtml(entry.meta || '')) + '</span>' +
           '<div class="answer-foot-actions">' +
             (entry.canModify ? reanswerButtonHtml(entry) : '') +
             (entry.canModify
@@ -3402,6 +3753,9 @@
       existingEntry.canModify = Boolean(followUp.mine);
       existingEntry.reanswersRemaining = remainingReanswers(followUp);
       existingEntry.eyebrow = followUp.mine ? 'Your follow-up' : 'Follow-up · ' + (followUp.author || 'reader');
+      existingEntry.eyebrowHtml = followUp.mine
+        ? ''
+        : escapeHtml('Follow-up · ') + userNameHtml(followUp.author || 'reader', followUp.authorRole);
       existingEntry.meta = 'Answered by Dr. Martin · ' + formatDate(followUp.createdAt);
       existingEntry.localOnly = false;
       return existingEntry;
@@ -3538,6 +3892,9 @@
         if (storedGuidelines) entry.guidelines = storedGuidelines;
         entry.meta = 'Answered by Dr. Martin · ' + formatDate(followUp.createdAt);
         entry.eyebrow = followUp.mine ? 'Your follow-up' : 'Follow-up · ' + (followUp.author || 'reader');
+        entry.eyebrowHtml = followUp.mine
+          ? ''
+          : escapeHtml('Follow-up · ') + userNameHtml(followUp.author || 'reader', followUp.authorRole);
         if (currentThread === thread) renderThread();
         if (!storedGuidelines && entry.guidelines) {
           persistGeneratedGuidelines(entry.id, false, entry.guidelines).then(function (stored) {
@@ -4196,11 +4553,15 @@
 
     var written = signedIn
       ? feed.items.map(function (entry) {
+        var meta = (entry.mine ? 'You' : entry.author) + ' · ' + formatDate(entry.createdAt);
         return {
           id: entry.id,
           question: entry.question,
           kind: 'question',
-          meta: (entry.mine ? 'You' : entry.author) + ' · ' + formatDate(entry.createdAt)
+          meta: meta,
+          metaHtml: entry.mine
+            ? escapeHtml(meta)
+            : userNameHtml(entry.author, entry.authorRole) + escapeHtml(' · ' + formatDate(entry.createdAt))
         };
       })
       : history.map(function (entry) {
@@ -4211,11 +4572,13 @@
           meta: 'Saved on this device · ' + formatDate(entry.at)
         };
       }).concat(feed.items.map(function (entry) {
+        var meta = entry.author + ' · ' + formatDate(entry.createdAt);
         return {
           id: entry.id,
           question: entry.question,
           kind: 'question',
-          meta: entry.author + ' · ' + formatDate(entry.createdAt)
+          meta: meta,
+          metaHtml: userNameHtml(entry.author, entry.authorRole) + escapeHtml(' · ' + formatDate(entry.createdAt))
         };
       }));
 
@@ -4232,7 +4595,7 @@
       return (
         '<li><button class="qa-item" type="button" data-qa-id="' + escapeHtml(item.id) + '" data-qa-kind="' + item.kind + '">' +
           '<span class="qa-item-question">' + formatQuestion(item.question) + '</span>' +
-          '<span class="qa-item-meta">' + escapeHtml(item.meta) + '</span>' +
+          '<span class="qa-item-meta">' + (item.metaHtml || escapeHtml(item.meta)) + '</span>' +
         '</button></li>'
       );
     }).join('');
@@ -4328,6 +4691,8 @@
         text: shared.answer,
         eyebrow: 'Latest from the Q&A',
         meta: 'Asked by ' + shared.author + ' · ' + formatDate(shared.createdAt),
+        metaHtml: escapeHtml('Asked by ') + userNameHtml(shared.author, shared.authorRole) +
+          escapeHtml(' · ' + formatDate(shared.createdAt)),
         id: shared.id,
         canDelete: shared.mine,
         reanswersRemaining: remainingReanswers(shared),
@@ -4416,6 +4781,7 @@
     homePreviewTimer = setTimeout(function () {
       homePreviewTimer = null;
       fitLatestPreview();
+      refreshNewsToggles();
     }, 80);
   });
 
@@ -4429,7 +4795,7 @@
         '<p class="home-eyebrow">' + escapeHtml(item.eyebrow) + '</p>' +
         '<p class="home-side-question">' + formatQuestion(item.question) + '</p>' +
         '<p class="home-side-preview">' + escapeHtml(truncatePreview(source, 420)) + '</p>' +
-        '<span class="home-side-meta">' + escapeHtml(item.meta) + '</span>' +
+        '<span class="home-side-meta">' + (item.metaHtml || escapeHtml(item.meta)) + '</span>' +
         '<button class="btn ghost small" type="button" id="home-latest-read">Read the answer</button>';
       fitLatestPreview(source);
 
@@ -4441,7 +4807,9 @@
             question: item.question,
             text: item.text,
             eyebrow: item.eyebrow,
+            eyebrowHtml: item.eyebrowHtml,
             meta: item.meta,
+            metaHtml: item.metaHtml,
             id: item.id,
             canDelete: item.canDelete,
             localOnly: item.localOnly,
@@ -4464,15 +4832,8 @@
     if (serviceStat) serviceStat.textContent = String(ADM.services.length);
 
     if (homeNews) {
-      homeNews.innerHTML = ADM.news.slice(0, 2).map(function (item) {
-        return (
-          '<li class="news-item">' +
-            '<time datetime="' + escapeHtml(item.date) + '">' + escapeHtml(formatDate(item.date, true)) + '</time>' +
-            '<h3>' + escapeHtml(item.title) + '</h3>' +
-            '<p>' + escapeHtml(item.body) + '</p>' +
-          '</li>'
-        );
-      }).join('');
+      homeNews.innerHTML = allNews().slice(0, 2).map(newsArticleHtml).join('');
+      refreshNewsToggles(homeNews);
     }
   }
 
@@ -4508,6 +4869,9 @@
           question: shared.question,
           text: shared.answer,
           eyebrow: shared.mine ? 'Your question' : 'Asked by ' + shared.author,
+          eyebrowHtml: shared.mine
+            ? ''
+            : escapeHtml('Asked by ') + userNameHtml(shared.author, shared.authorRole),
           meta: 'Answered by Dr. Martin · ' + formatDate(shared.createdAt),
           id: shared.id,
           canDelete: shared.mine,
@@ -4615,6 +4979,7 @@
   }
 
   function sharedDuplicateView(entry) {
+    var date = formatDate(entry.createdAt);
     return {
       id: entry.id,
       canDelete: Boolean(entry.mine),
@@ -4622,8 +4987,11 @@
       text: entry.answer,
       eyebrow: entry.mine ? 'Your earlier question' : 'Already answered',
       meta: entry.mine
-        ? 'Answered by Dr. Martin · ' + formatDate(entry.createdAt)
-        : 'Asked by ' + entry.author + ' · ' + formatDate(entry.createdAt),
+        ? 'Answered by Dr. Martin · ' + date
+        : 'Asked by ' + entry.author + ' · ' + date,
+      metaHtml: entry.mine
+        ? ''
+        : escapeHtml('Asked by ') + userNameHtml(entry.author, entry.authorRole) + escapeHtml(' · ' + date),
       reanswersRemaining: remainingReanswers(entry),
       guidelines: entry.guidelines
     };
@@ -4837,6 +5205,7 @@
   renderGuidelines();
   renderQAList();
   renderHome();
+  loadNews();
   applyAccount(ADM.auth.getUser());
   ADM.auth.restore().then(function (user) {
     if (user) applyAccount(user);

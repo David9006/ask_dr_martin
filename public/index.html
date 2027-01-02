@@ -147,29 +147,6 @@
         </aside>
       </div>
 
-      <article class="card home-sections">
-        <h2>Where to go next</h2>
-        <p class="panel-lead">Four ways into the site — pick the one that fits what you need today.</p>
-        <div class="home-links">
-          <button class="home-link" type="button" data-goto="qa">
-            <span class="home-link-title">Q&amp;A</span>
-            <span class="home-link-body">Ask a question, or read what everyone else asked.</span>
-          </button>
-          <button class="home-link" type="button" data-goto="clubs">
-            <span class="home-link-title">Clubs</span>
-            <span class="home-link-body">Run with other people — schedules, meeting points and levels.</span>
-          </button>
-          <button class="home-link" type="button" data-goto="services">
-            <span class="home-link-title">Services</span>
-            <span class="home-link-body">Soul cultivating and online consultation.</span>
-          </button>
-          <button class="home-link" type="button" data-goto="news">
-            <span class="home-link-title">News</span>
-            <span class="home-link-body">Clinic hours, community runs and health campaigns.</span>
-          </button>
-        </div>
-      </article>
-
       <article class="card home-news-card">
         <div class="home-news-head">
           <h2>From the practice</h2>
@@ -201,8 +178,13 @@
 
   <section class="tab-panel" id="panel-news" role="tabpanel" aria-labelledby="tab-news" tabindex="0" hidden>
     <div class="card panel-card">
-      <h2>News from the practice</h2>
-      <p class="panel-lead">Clinic hours, community runs and the health campaigns Dr. Martin is part of.</p>
+      <div class="panel-head">
+        <div>
+          <h2>News from the practice</h2>
+          <p class="panel-lead">Clinic hours, community runs and the health campaigns Dr. Martin is part of.</p>
+        </div>
+        <button class="btn primary" type="button" id="open-add-news" hidden>Add news</button>
+      </div>
       <ul class="news-list" id="news-list"></ul>
     </div>
   </section>
@@ -351,10 +333,24 @@
     </div>
 
     <div class="settings-panel" id="settings-panel-users" role="tabpanel" aria-labelledby="settings-tab-users" hidden>
-      <p class="form-hint">Administrators can make other accounts administrators or normal accounts. The Owner account's role cannot be changed.</p>
+      <p class="form-hint">Administrators can change other accounts between normal user and administrator, or permanently ban them. The Owner account's role cannot be changed or banned.</p>
       <div class="admin-users" id="admin-users-body" aria-live="polite">
         <p class="member-empty">Loading accounts…</p>
       </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="ban-user-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="ban-user-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close ban user dialog">&times;</button>
+    <h2 id="ban-user-title">Ban this user?</h2>
+    <p class="modal-lead">This permanently bans the account. They will be signed out immediately and cannot log in again. This cannot be undone.</p>
+    <p class="delete-target" id="ban-user-target" hidden></p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" data-close-modal id="cancel-ban-user">Cancel</button>
+      <button class="btn danger" type="button" id="confirm-ban-user">Ban user</button>
     </div>
   </div>
 </div>
@@ -532,6 +528,34 @@
       <button class="btn ghost" type="button" data-close-modal id="cancel-soul-delete">Cancel</button>
       <button class="btn danger" type="button" id="confirm-soul-delete">Delete entry</button>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="news-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="news-modal-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close add news dialog">&times;</button>
+    <h2 id="news-modal-title">Add news article</h2>
+    <p class="modal-lead">Publish a new article on the News page.</p>
+    <form id="news-form" method="post" novalidate>
+      <div class="form-row">
+        <label for="news-title">Title</label>
+        <input id="news-title" name="title" type="text" maxlength="200" autocomplete="off" placeholder="e.g. New Saturday clinic hours">
+      </div>
+      <div class="form-row">
+        <label for="news-date">Date</label>
+        <input id="news-date" name="date" type="date">
+      </div>
+      <div class="form-row">
+        <label for="news-body">Article</label>
+        <textarea id="news-body" name="body" rows="10" maxlength="12000" placeholder="Write the news article. Line breaks are preserved."></textarea>
+      </div>
+      <p class="form-error" id="news-form-error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-close-modal>Cancel</button>
+        <button class="btn primary" type="submit" id="news-submit">Publish news</button>
+      </div>
+    </form>
   </div>
 </div>
 

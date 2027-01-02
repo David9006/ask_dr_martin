@@ -560,6 +560,14 @@ body.modal-open {
   color: #d8b4fe;
 }
 
+.role-name.role-admin {
+  color: #C2B067;
+}
+
+.role-name.role-owner {
+  color: #6b21a8;
+}
+
 @keyframes pulse-field {
   0%, 100% { box-shadow: inset 0 1px 2px rgba(6, 45, 66, .18); }
   30% { box-shadow: 0 0 0 3px #ffd28a; }
@@ -702,7 +710,6 @@ main {
 
 .home-intro,
 .home-side,
-.home-sections,
 .home-news-card {
   max-width: none;
   margin: 0;
@@ -765,7 +772,6 @@ main {
 }
 
 .home-side h3,
-.home-sections h2,
 .home-news-head h2 {
   margin: 0 0 6px;
   font-size: 16px;
@@ -819,46 +825,6 @@ main {
   font-size: 13px;
   line-height: 1.6;
   color: var(--ink-muted);
-}
-
-.home-links {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
-}
-
-.home-link {
-  display: grid;
-  gap: 4px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: linear-gradient(180deg, #fcfeff, #f1f9fd);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color .15s ease, background .15s ease, transform .1s ease;
-}
-
-.home-link:hover {
-  border-color: #b6dcee;
-  background: #eef8fd;
-}
-
-.home-link:active {
-  transform: translateY(1px);
-}
-
-.home-link-title {
-  font-size: 13.5px;
-  font-weight: 700;
-  color: #14506d;
-}
-
-.home-link-body {
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: #5b7484;
 }
 
 .home-news-head {
@@ -1515,6 +1481,17 @@ main {
   color: #6b21a8;
 }
 
+.role-badge.banned {
+  border-color: #e3c2c2;
+  background: #fdf2f2;
+  color: #a33d3d;
+}
+
+.admin-user.is-banned {
+  border-color: #ecd3d3;
+  background: #fdf8f8;
+}
+
 /* -------------------------------- news --------------------------------- */
 
 .news-list {
@@ -1553,6 +1530,22 @@ main {
   font-size: 13.5px;
   line-height: 1.65;
   color: var(--ink-soft);
+}
+
+.news-item p.news-body {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.news-item p.news-body.is-collapsed {
+  max-height: 24.75em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.8em), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2.8em), transparent 100%);
+}
+
+.news-toggle {
+  margin-top: 8px;
 }
 
 /* -------------------------------- buttons ------------------------------ */
@@ -2669,7 +2662,6 @@ main {
 
   .home-intro,
   .home-side,
-  .home-sections,
   .home-news-card,
   .panel-card {
     padding: 20px 18px 24px;
