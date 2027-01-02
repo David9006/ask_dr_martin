@@ -1364,10 +1364,10 @@ main {
 }
 
 .news-item p.news-body.is-collapsed {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 15;
+  max-height: 24.75em;
   overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.8em), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2.8em), transparent 100%);
 }
 
 .news-toggle {
