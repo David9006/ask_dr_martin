@@ -1176,10 +1176,14 @@
         '<h3 class="member-section-title">Join requests <span class="count">' + pending.length + '</span></h3>';
       if (pending.length) {
         html += '<ul class="member-list">' + pending.map(function (request) {
-          return '<li class="member-item">' +
-            '<div class="member-who"><strong>' + userNameHtml(request.username, request.accountRole) + '</strong>' +
-              '<span class="member-you">Requested ' + escapeHtml(formatDate(request.requestedAt, true)) + '</span></div>' +
-            '<div class="member-actions">' +
+          var requested = formatDate(request.requestedAt, true);
+          return '<li class="manage-item">' +
+            '<div class="manage-who">' +
+              '<span class="manage-name">' + userNameHtml(request.username, request.accountRole) + '</span>' +
+              (requested ? '<span class="manage-meta">Requested ' + escapeHtml(requested) + '</span>' : '') +
+            '</div>' +
+            '<div class="manage-actions">' +
+              '<span class="role-badge pending">Pending</span>' +
               '<button class="btn primary small" type="button" data-approve-member="' + request.userId + '">Approve</button>' +
               '<button class="btn ghost small danger" type="button" data-reject-member="' + request.userId + '">Reject</button>' +
             '</div>' +
@@ -1197,22 +1201,24 @@
       html += '<ul class="member-list">' + members.map(function (member) {
         var role = member.role === 'owner' || member.role === 'moderator' ? member.role : 'member';
         var roleLabel = role === 'owner' ? 'Owner' : role === 'moderator' ? 'Moderator' : 'Member';
-        var controls = '';
+        var joined = formatDate(member.joinedAt, true);
+        var actions =
+          '<span class="role-badge ' + role + '">' + roleLabel + '</span>' +
+          (member.isSelf ? '<span class="member-you">(you)</span>' : '');
         if (canManage && role !== 'owner' && !member.isSelf) {
-          controls =
-            '<div class="member-actions">' +
-              '<select class="member-role-select" data-member-role="' + member.userId + '" data-previous-role="' + role + '" aria-label="Role for ' + escapeHtml(member.username) + '">' +
-                '<option value="member"' + (role === 'member' ? ' selected' : '') + '>Member</option>' +
-                '<option value="moderator"' + (role === 'moderator' ? ' selected' : '') + '>Moderator</option>' +
-              '</select>' +
-              '<button class="btn ghost small danger" type="button" data-remove-member="' + member.userId + '" data-member-name="' + escapeHtml(member.username) + '">Remove</button>' +
-            '</div>';
+          actions +=
+            '<select class="member-role-select" data-member-role="' + member.userId + '" data-previous-role="' + role + '" aria-label="Role for ' + escapeHtml(member.username) + '">' +
+              '<option value="member"' + (role === 'member' ? ' selected' : '') + '>Member</option>' +
+              '<option value="moderator"' + (role === 'moderator' ? ' selected' : '') + '>Moderator</option>' +
+            '</select>' +
+            '<button class="btn ghost small danger" type="button" data-remove-member="' + member.userId + '" data-member-name="' + escapeHtml(member.username) + '">Ban</button>';
         }
-        return '<li class="member-item">' +
-          '<div class="member-who"><strong>' + userNameHtml(member.username, member.accountRole) + '</strong>' +
-            (member.isSelf ? '<span class="member-you">(you)</span>' : '') +
-            '<span class="member-role ' + role + '">' + roleLabel + '</span></div>' +
-          controls +
+        return '<li class="manage-item">' +
+          '<div class="manage-who">' +
+            '<span class="manage-name">' + userNameHtml(member.username, member.accountRole) + '</span>' +
+            (joined ? '<span class="manage-meta">Joined ' + escapeHtml(joined) + '</span>' : '') +
+          '</div>' +
+          '<div class="manage-actions">' + actions + '</div>' +
         '</li>';
       }).join('') + '</ul>';
     } else {
@@ -2235,7 +2241,7 @@
       if (removeButton) {
         runMemberAction(
           ADM.auth.removeClubMember(clubSettingsClubId, removeButton.dataset.removeMember),
-          'Removed ' + (removeButton.dataset.memberName || 'member') + '.'
+          'Banned ' + (removeButton.dataset.memberName || 'member') + '.'
         );
       }
     });
@@ -2549,12 +2555,12 @@
           '</button>';
       }
       return (
-        '<div class="admin-user">' +
-          '<div class="admin-user-who">' +
-            '<span class="admin-user-name">' + userNameHtml(item.username || '', role) + '</span>' +
-            '<span class="admin-user-email">' + escapeHtml(item.email || '') + '</span>' +
+        '<div class="manage-item">' +
+          '<div class="manage-who">' +
+            '<span class="manage-name">' + userNameHtml(item.username || '', role) + '</span>' +
+            '<span class="manage-meta">' + escapeHtml(item.email || '') + '</span>' +
           '</div>' +
-          '<div class="admin-user-actions">' + actions + '</div>' +
+          '<div class="manage-actions">' + actions + '</div>' +
         '</div>'
       );
     }).join('');
