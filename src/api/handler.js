@@ -15,6 +15,7 @@ const USER_ROLE_USER = 'user';
 const USER_ROLE_ADMIN = 'admin';
 const USER_ROLE_OWNER = 'owner';
 const USER_ROLE_COLUMN_SQL = "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'";
+const USER_BANNED_COLUMN_SQL = 'ALTER TABLE users ADD COLUMN banned_at TEXT';
 let userSchemaReady = false;
 
 function normalizeUserRole(value) {
@@ -48,6 +49,16 @@ async function ensureUserSchema(db) {
       .run();
   } catch (err) {
     /* ignore on older SQLite builds that dislike the NOT IN predicate */
+  }
+  try {
+    await db.prepare('SELECT banned_at FROM users LIMIT 1').first();
+  } catch (err) {
+    if (!/no such column/i.test(String(err && err.message))) throw err;
+    try {
+      await db.prepare(USER_BANNED_COLUMN_SQL).run();
+    } catch (alterErr) {
+      if (!/duplicate column/i.test(String(alterErr && alterErr.message))) throw alterErr;
+    }
   }
   const owner = await db.prepare("SELECT id FROM users WHERE role = 'owner' LIMIT 1").first();
   if (!owner) {
@@ -400,6 +411,8 @@ export async function handleApi(request, env, options = {}) {
       if (soulMatch) return await updateSoulEntry(request, db, soulMatch[1]);
     }
     if (request.method === 'POST') {
+      const banMatch = /^\/admin\/users\/(\d+)\/ban$/.exec(path);
+      if (banMatch) return await banUser(request, db, banMatch[1]);
       const joinMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/join$/.exec(path);
       if (joinMatch) return await requestJoinClub(request, db, joinMatch[1]);
       const approveMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members\/(\d+)\/approve$/.exec(path);
@@ -501,6 +514,8 @@ function publicUser(row) {
     email: row.email,
     username: row.username,
     role: normalizeUserRole(row.role),
+    banned: Boolean(row.banned_at || row.banned),
+    bannedAt: row.banned_at || row.bannedAt || null,
     createdAt: row.created_at || row.createdAt
   };
 }
@@ -550,7 +565,7 @@ async function register(request, db) {
     throw err;
   }
 
-  const user = { id: Number(info.meta.last_row_id), email, username, role, createdAt };
+  const user = { id: Number(info.meta.last_row_id), email, username, role, banned: false, bannedAt: null, createdAt };
   return issueSession(db, user, 201);
 }
 
@@ -570,7 +585,7 @@ async function login(request, db, ip) {
   }
 
   const row = await db
-    .prepare('SELECT id, email, username, password_hash, role, created_at FROM users WHERE email = ? LIMIT 1')
+    .prepare('SELECT id, email, username, password_hash, role, banned_at, created_at FROM users WHERE email = ? LIMIT 1')
     .bind(email)
     .first();
 
@@ -578,6 +593,10 @@ async function login(request, db, ip) {
   if (!valid) {
     noteFailure(throttleKey);
     return fail(401, 'invalid_credentials', 'Wrong email or password.');
+  }
+  if (row.banned_at) {
+    loginFailures.delete(throttleKey);
+    return fail(403, 'account_banned', 'This account has been permanently banned.');
   }
 
   loginFailures.delete(throttleKey);
@@ -602,7 +621,7 @@ async function currentUser(request, db) {
   const tokenHash = await sha256Hex(token);
   const row = await db
     .prepare(
-      `SELECT s.expires_at, u.id, u.email, u.username, u.role, u.created_at
+      `SELECT s.expires_at, u.id, u.email, u.username, u.role, u.banned_at, u.created_at
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`
     )
@@ -612,6 +631,10 @@ async function currentUser(request, db) {
   if (!row) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) {
     await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+    return null;
+  }
+  if (row.banned_at) {
+    await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id).run();
     return null;
   }
   return { ...publicUser(row), tokenHash };
@@ -716,7 +739,7 @@ async function updateAccount(request, db) {
   }
 
   const updated = await db
-    .prepare('SELECT id, email, username, role, created_at FROM users WHERE id = ?')
+    .prepare('SELECT id, email, username, role, banned_at, created_at FROM users WHERE id = ?')
     .bind(row.id)
     .first();
   return json(200, { user: publicUser(updated), passwordChanged });
@@ -733,7 +756,7 @@ async function listAdminUsers(request, db) {
   const url = new URL(request.url);
   const query = String(url.searchParams.get('q') || '').trim().toLowerCase();
   const baseSelect =
-    'SELECT id, email, username, role, created_at FROM users WHERE email != ?';
+    'SELECT id, email, username, role, banned_at, created_at FROM users WHERE email != ?';
   let rows;
   if (query) {
     const like = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
@@ -777,7 +800,7 @@ async function updateUserRole(request, db, id) {
   }
 
   const target = await db
-    .prepare('SELECT id, email, username, role, created_at FROM users WHERE id = ? AND email != ?')
+    .prepare('SELECT id, email, username, role, banned_at, created_at FROM users WHERE id = ? AND email != ?')
     .bind(id, OFFICIAL_EMAIL)
     .first();
   if (!target) return fail(404, 'user_not_found', 'That account does not exist.');
@@ -789,6 +812,9 @@ async function updateUserRole(request, db, id) {
   if (Number(target.id) === Number(actor.id)) {
     return fail(403, 'cannot_change_own_role', 'You cannot change your own account role.');
   }
+  if (target.banned_at) {
+    return fail(403, 'user_banned', 'Banned accounts cannot have their role changed.');
+  }
 
   if (currentRole === nextRole) {
     return json(200, { user: publicUser(target), updated: false });
@@ -799,10 +825,45 @@ async function updateUserRole(request, db, id) {
     .bind(nextRole, target.id)
     .run();
   const updated = await db
-    .prepare('SELECT id, email, username, role, created_at FROM users WHERE id = ?')
+    .prepare('SELECT id, email, username, role, banned_at, created_at FROM users WHERE id = ?')
     .bind(target.id)
     .first();
   return json(200, { user: publicUser(updated), updated: true });
+}
+
+async function banUser(request, db, id) {
+  await ensureUserSchema(db);
+  const actor = await currentUser(request, db);
+  if (!actor) return fail(401, 'invalid_session', 'Please log in again.');
+  if (!isAdminRole(actor.role)) {
+    return fail(403, 'forbidden', 'Only administrators can manage user accounts.');
+  }
+
+  const target = await db
+    .prepare('SELECT id, email, username, role, banned_at, created_at FROM users WHERE id = ? AND email != ?')
+    .bind(id, OFFICIAL_EMAIL)
+    .first();
+  if (!target) return fail(404, 'user_not_found', 'That account does not exist.');
+
+  const targetRole = normalizeUserRole(target.role);
+  if (targetRole === USER_ROLE_OWNER || normalizeEmail(target.email) === OWNER_EMAIL) {
+    return fail(403, 'owner_cannot_be_banned', 'The owner account cannot be banned.');
+  }
+  if (Number(target.id) === Number(actor.id)) {
+    return fail(403, 'cannot_ban_self', 'You cannot ban your own account.');
+  }
+  if (target.banned_at) {
+    return json(200, { user: publicUser(target), banned: true, alreadyBanned: true });
+  }
+
+  const now = new Date().toISOString();
+  await db.prepare('UPDATE users SET banned_at = ? WHERE id = ?').bind(now, target.id).run();
+  await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(target.id).run();
+  const updated = await db
+    .prepare('SELECT id, email, username, role, banned_at, created_at FROM users WHERE id = ?')
+    .bind(target.id)
+    .first();
+  return json(200, { user: publicUser(updated), banned: true });
 }
 
 /* ---------------------------------------------------------------- answers */

@@ -1276,6 +1276,17 @@ main {
   color: #6b21a8;
 }
 
+.role-badge.banned {
+  border-color: #e3c2c2;
+  background: #fdf2f2;
+  color: #a33d3d;
+}
+
+.admin-user.is-banned {
+  border-color: #ecd3d3;
+  background: #fdf8f8;
+}
+
 /* -------------------------------- news --------------------------------- */
 
 .news-list {

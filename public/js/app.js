@@ -333,6 +333,7 @@
     if (err.code === 'invalid_password') return 'Use a password with at least 8 characters.';
     if (err.code === 'invalid_username') return 'Use 3-20 letters, numbers, dots, dashes or underscores.';
     if (err.code === 'username_taken') return 'That username is taken — pick another one.';
+    if (err.code === 'account_banned') return 'This account has been permanently banned.';
     return err.message || 'Something went wrong. Please try again.';
   }
 
@@ -2455,6 +2456,10 @@
   var adminUsers = [];
   var adminUsersBusy = false;
   var adminUsersRun = 0;
+  var banUserModal = $('#ban-user-modal');
+  var banUserTarget = $('#ban-user-target');
+  var confirmBanUserButton = $('#confirm-ban-user');
+  var pendingBanUser = null;
   var accountForm = $('#account-form');
   var accountSignedOut = $('#account-signed-out');
   var accountUsernameInput = $('#account-username');
@@ -2527,6 +2532,14 @@
     }
   }
 
+  function setAdminUsersBusy(busy) {
+    adminUsersBusy = Boolean(busy);
+    if (!adminUsersBody) return;
+    $$('select, button', adminUsersBody).forEach(function (el) {
+      el.disabled = adminUsersBusy;
+    });
+  }
+
   function renderAdminUsers() {
     if (!adminUsersBody) return;
     if (!adminUsers.length) {
@@ -2537,19 +2550,23 @@
     adminUsersBody.innerHTML = adminUsers.map(function (item) {
       var role = accountRole(item);
       var isSelf = me && Number(me.id) === Number(item.id);
+      var isBanned = Boolean(item.banned);
       var actions = '<span class="role-badge ' + role + '">' + escapeHtml(accountRoleLabel(role)) + '</span>';
+      if (isBanned) {
+        actions += '<span class="role-badge banned">Banned</span>';
+      }
       if (isSelf) {
         actions += '<span class="member-you">(you)</span>';
-      } else if (role !== 'owner') {
-        var nextRole = role === 'admin' ? 'user' : 'admin';
+      } else if (role !== 'owner' && !isBanned) {
         actions +=
-          '<button class="btn ghost small" type="button" data-user-role="' + nextRole +
-          '" data-user-id="' + escapeHtml(item.id) + '">' +
-            (nextRole === 'admin' ? 'Make admin' : 'Make user') +
-          '</button>';
+          '<select class="member-role-select" data-user-role-select="' + escapeHtml(item.id) + '" data-previous-role="' + role + '" aria-label="Role for ' + escapeHtml(item.username || '') + '">' +
+            '<option value="user"' + (role === 'user' ? ' selected' : '') + '>User</option>' +
+            '<option value="admin"' + (role === 'admin' ? ' selected' : '') + '>Admin</option>' +
+          '</select>' +
+          '<button class="btn ghost small danger" type="button" data-ban-user="' + escapeHtml(item.id) + '">Ban</button>';
       }
       return (
-        '<div class="admin-user">' +
+        '<div class="admin-user' + (isBanned ? ' is-banned' : '') + '">' +
           '<div class="admin-user-who">' +
             '<span class="admin-user-name">' + userNameHtml(item.username || '', role) + '</span>' +
             '<span class="admin-user-email">' + escapeHtml(item.email || '') + '</span>' +
@@ -2558,6 +2575,23 @@
         '</div>'
       );
     }).join('');
+  }
+
+  function openBanUserConfirm(item) {
+    if (!item || item.banned || accountRole(item) === 'owner') return;
+    var me = ADM.auth.getUser();
+    if (me && Number(me.id) === Number(item.id)) return;
+    pendingBanUser = item;
+    if (banUserTarget) {
+      var label = (item.username || '') + (item.email ? ' · ' + item.email : '');
+      banUserTarget.textContent = label;
+      banUserTarget.hidden = !label;
+    }
+    if (confirmBanUserButton) {
+      confirmBanUserButton.disabled = false;
+      confirmBanUserButton.textContent = 'Ban user';
+    }
+    openModal(banUserModal);
   }
 
   function loadAdminUsers() {
@@ -2646,16 +2680,13 @@
   });
 
   if (adminUsersBody) {
-    adminUsersBody.addEventListener('click', function (event) {
-      var button = event.target.closest('[data-user-role]');
-      if (!button || adminUsersBusy) return;
-      var userId = button.getAttribute('data-user-id');
-      var nextRole = button.getAttribute('data-user-role');
+    adminUsersBody.addEventListener('change', function (event) {
+      var select = event.target.closest('[data-user-role-select]');
+      if (!select || adminUsersBusy) return;
+      var userId = select.getAttribute('data-user-role-select');
+      var nextRole = select.value;
       if (!userId || (nextRole !== 'admin' && nextRole !== 'user')) return;
-      adminUsersBusy = true;
-      $$('button', adminUsersBody).forEach(function (btn) {
-        btn.disabled = true;
-      });
+      setAdminUsersBusy(true);
       ADM.auth.setUserRole(userId, nextRole).then(function (updated) {
         adminUsersBusy = false;
         if (updated) {
@@ -2675,12 +2706,71 @@
           toast('The owner account\'s role cannot be changed.', 'error');
         } else if (err && err.code === 'cannot_change_own_role') {
           toast('You cannot change your own account role.', 'error');
+        } else if (err && err.code === 'user_banned') {
+          toast('Banned accounts cannot be changed.', 'error');
         } else if (err && err.code === 'forbidden') {
           toast('Only administrators can manage accounts.', 'error');
         } else if (err && err.code === 'invalid_session') {
           toast('Your session expired — log in again to manage accounts.', 'error');
         } else {
           toast(err && err.message ? err.message : 'Could not update the account role. Try again.', 'error');
+        }
+      });
+    });
+
+    adminUsersBody.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-ban-user]');
+      if (!button || adminUsersBusy) return;
+      var userId = button.getAttribute('data-ban-user');
+      var target = adminUsers.filter(function (item) {
+        return Number(item.id) === Number(userId);
+      })[0];
+      if (target) openBanUserConfirm(target);
+    });
+  }
+
+  if (confirmBanUserButton) {
+    confirmBanUserButton.addEventListener('click', function () {
+      if (!pendingBanUser || confirmBanUserButton.disabled) return;
+      var target = pendingBanUser;
+      confirmBanUserButton.disabled = true;
+      confirmBanUserButton.textContent = 'Banning…';
+      setAdminUsersBusy(true);
+      ADM.auth.banUser(target.id).then(function (updated) {
+        adminUsersBusy = false;
+        pendingBanUser = null;
+        if (updated) {
+          adminUsers = adminUsers.map(function (item) {
+            return Number(item.id) === Number(updated.id) ? updated : item;
+          });
+        }
+        closeModal(banUserModal);
+        renderAdminUsers();
+        toast('Account permanently banned.', 'success');
+      }).catch(function (err) {
+        adminUsersBusy = false;
+        setAdminUsersBusy(false);
+        confirmBanUserButton.disabled = false;
+        confirmBanUserButton.textContent = 'Ban user';
+        if (err && err.code === 'invalid_session') {
+          pendingBanUser = null;
+          closeModal(banUserModal);
+          toast('Your session expired — log in again to manage accounts.', 'error');
+          return;
+        }
+        if (err && err.code === 'owner_cannot_be_banned') {
+          toast('The owner account cannot be banned.', 'error');
+        } else if (err && err.code === 'cannot_ban_self') {
+          toast('You cannot ban your own account.', 'error');
+        } else if (err && err.code === 'forbidden') {
+          toast('Only administrators can manage accounts.', 'error');
+        } else if (err && err.code === 'user_not_found') {
+          closeModal(banUserModal);
+          pendingBanUser = null;
+          toast('That account no longer exists.', 'info');
+          loadAdminUsers();
+        } else {
+          toast(err && err.message ? err.message : 'Could not ban the account. Try again.', 'error');
         }
       });
     });

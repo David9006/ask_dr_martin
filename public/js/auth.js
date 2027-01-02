@@ -162,6 +162,14 @@
     });
   }
 
+  function banUser(id) {
+    return request('/api/admin/users/' + encodeURIComponent(id) + '/ban', {
+      method: 'POST'
+    }).then(function (payload) {
+      return payload.user || null;
+    });
+  }
+
   function listQuestions(options) {
     var opts = options || {};
     var query = '?limit=' + (opts.limit || 50) + '&offset=' + (opts.offset || 0);
@@ -449,6 +457,7 @@
     updateAccount: updateAccount,
     listAdminUsers: listAdminUsers,
     setUserRole: setUserRole,
+    banUser: banUser,
     listQuestions: listQuestions,
     findQuestion: findQuestion,
     saveAnswer: saveAnswer,

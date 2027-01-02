@@ -316,10 +316,24 @@
     </div>
 
     <div class="settings-panel" id="settings-panel-users" role="tabpanel" aria-labelledby="settings-tab-users" hidden>
-      <p class="form-hint">Administrators can make other accounts administrators or normal accounts. The Owner account's role cannot be changed.</p>
+      <p class="form-hint">Administrators can change other accounts between normal user and administrator, or permanently ban them. The Owner account's role cannot be changed or banned.</p>
       <div class="admin-users" id="admin-users-body" aria-live="polite">
         <p class="member-empty">Loading accounts…</p>
       </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="ban-user-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="ban-user-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close ban user dialog">&times;</button>
+    <h2 id="ban-user-title">Ban this user?</h2>
+    <p class="modal-lead">This permanently bans the account. They will be signed out immediately and cannot log in again. This cannot be undone.</p>
+    <p class="delete-target" id="ban-user-target" hidden></p>
+    <div class="modal-actions">
+      <button class="btn ghost" type="button" data-close-modal id="cancel-ban-user">Cancel</button>
+      <button class="btn danger" type="button" id="confirm-ban-user">Ban user</button>
     </div>
   </div>
 </div>

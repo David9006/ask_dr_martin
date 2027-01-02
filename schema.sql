@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   -- Account role: 'owner' (the fixed owner account), 'admin' or 'user'.
   role TEXT NOT NULL DEFAULT 'user',
+  -- Timestamp when the account was permanently banned; NULL means active.
+  banned_at TEXT,
   created_at TEXT NOT NULL
 );
 
