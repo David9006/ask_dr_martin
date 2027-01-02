@@ -248,6 +248,27 @@
     });
   }
 
+  function listNotifications() {
+    return request('/api/notifications').then(function (payload) {
+      return {
+        notifications: Array.isArray(payload.notifications) ? payload.notifications : [],
+        unreadCount: Number(payload.unreadCount) || 0
+      };
+    });
+  }
+
+  function markNotificationRead(id) {
+    return request('/api/notifications/' + encodeURIComponent(id) + '/read', { method: 'POST' });
+  }
+
+  function markAllNotificationsRead() {
+    return request('/api/notifications/read-all', { method: 'POST' });
+  }
+
+  function deleteNotification(id) {
+    return request('/api/notifications/' + encodeURIComponent(id), { method: 'DELETE' });
+  }
+
   function createClub(club) {
     return request('/api/clubs', { method: 'POST', body: club }).then(function (payload) {
       return payload.club || null;
@@ -467,6 +488,10 @@
     listFollowUps: listFollowUps,
     saveFollowUp: saveFollowUp,
     listClubs: listClubs,
+    listNotifications: listNotifications,
+    markNotificationRead: markNotificationRead,
+    markAllNotificationsRead: markAllNotificationsRead,
+    deleteNotification: deleteNotification,
     createClub: createClub,
     updateClub: updateClub,
     deleteClub: deleteClub,

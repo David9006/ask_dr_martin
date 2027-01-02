@@ -148,6 +148,20 @@ const APP_META_TABLE_SQL = `CREATE TABLE IF NOT EXISTS app_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 )`;
+const NOTIFICATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'general',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  details TEXT,
+  read_at TEXT,
+  created_at TEXT NOT NULL
+)`;
+const NOTIFICATION_DETAILS_COLUMN_SQL = 'ALTER TABLE notifications ADD COLUMN details TEXT';
+const NOTIFICATIONS_INDEX_SQL =
+  'CREATE INDEX IF NOT EXISTS notifications_user_created ON notifications (user_id, created_at DESC)';
+let notificationsSchemaReady = false;
 const SOUL_ENTRIES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS soul_entries (
   id TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -229,6 +243,27 @@ async function ensureTable(db, name, sql) {
     if (!/no such table/i.test(String(err && err.message))) throw err;
     await db.prepare(sql).run();
   }
+}
+
+async function ensureNotificationSchema(db) {
+  if (notificationsSchemaReady) return;
+  await ensureTable(db, 'notifications', NOTIFICATIONS_TABLE_SQL);
+  try {
+    await db.prepare('SELECT details FROM notifications LIMIT 1').first();
+  } catch (err) {
+    if (!/no such column/i.test(String(err && err.message))) throw err;
+    try {
+      await db.prepare(NOTIFICATION_DETAILS_COLUMN_SQL).run();
+    } catch (alterErr) {
+      if (!/duplicate column/i.test(String(alterErr && alterErr.message))) throw alterErr;
+    }
+  }
+  try {
+    await db.prepare(NOTIFICATIONS_INDEX_SQL).run();
+  } catch (err) {
+    /* the index is an optimisation only */
+  }
+  notificationsSchemaReady = true;
 }
 
 async function ensureSoulSchema(db) {
@@ -328,6 +363,7 @@ async function ensureClubsSchema(db) {
   await ensureTable(db, 'clubs', CLUBS_TABLE_SQL);
   await ensureTable(db, 'club_members', CLUB_MEMBERS_TABLE_SQL);
   await ensureTable(db, 'app_meta', APP_META_TABLE_SQL);
+  await ensureNotificationSchema(db);
   for (const [column, sql] of [
     ['visibility', CLUB_VISIBILITY_COLUMN_SQL],
     ['invite_token', CLUB_INVITE_COLUMN_SQL]
@@ -389,6 +425,8 @@ export async function handleApi(request, env, options = {}) {
       if (followUpsMatch) return await listFollowUps(request, db, followUpsMatch[1]);
     }
     if (request.method === 'DELETE') {
+      const notificationMatch = /^\/notifications\/([A-Za-z0-9_-]+)$/.exec(path);
+      if (notificationMatch) return await deleteNotification(request, db, notificationMatch[1]);
       const membershipMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/membership$/.exec(path);
       if (membershipMatch) return await leaveClub(request, db, membershipMatch[1]);
       const memberMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members\/(\d+)$/.exec(path);
@@ -450,6 +488,10 @@ export async function handleApi(request, env, options = {}) {
         return await listClubs(request, db);
       case 'POST /clubs':
         return await createClub(request, db);
+      case 'GET /notifications':
+        return await listNotifications(request, db);
+      case 'POST /notifications/read-all':
+        return await markAllNotificationsRead(request, db);
       case 'GET /soul-entries':
         return await listSoulEntries(request, db);
       case 'POST /soul-entries':
@@ -1669,6 +1711,7 @@ async function deleteClub(request, db, id) {
 
   await db.prepare('DELETE FROM club_members WHERE club_id = ?').bind(id).run();
   await db.prepare('DELETE FROM clubs WHERE id = ? AND user_id = ?').bind(id, user.id).run();
+  await clearClubNotifications(db, id);
   return json(200, { ok: true, id });
 }
 
@@ -1749,6 +1792,159 @@ async function buildMembersPayload(db, clubId, viewer) {
   };
 }
 
+/* --------------------------------------------------------- notifications */
+
+function newNotificationId() {
+  return 'ntf_' + randomToken().slice(0, 20);
+}
+
+function parseNotificationDetails(value) {
+  if (!value) return null;
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function mapNotification(row) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    body: row.body,
+    details: parseNotificationDetails(row.details),
+    read: Boolean(row.read_at),
+    createdAt: row.created_at
+  };
+}
+
+async function createNotification(db, notification) {
+  const userId = Number(notification && notification.userId) || 0;
+  if (!userId) return;
+  const details = notification.details && typeof notification.details === 'object'
+    ? JSON.stringify(notification.details)
+    : null;
+  await ensureNotificationSchema(db);
+  await db
+    .prepare(
+      `INSERT INTO notifications (id, user_id, kind, title, body, details, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      newNotificationId(),
+      userId,
+      notification.kind || 'general',
+      notification.title,
+      notification.body,
+      details,
+      new Date().toISOString()
+    )
+    .run();
+}
+
+// Notifications are a side effect of club actions, so a failure here must not
+// break the join or approval that triggered it.
+async function notify(db, notification) {
+  try {
+    await createNotification(db, notification);
+  } catch (err) {
+    console.error('[api] notification failed', err && err.message);
+  }
+}
+
+async function clearJoinRequestNotifications(db, clubId, actorId) {
+  try {
+    await ensureNotificationSchema(db);
+    const { results } = await db
+      .prepare("SELECT id, details FROM notifications WHERE kind = 'club_join_request'")
+      .all();
+    for (const row of results || []) {
+      const details = parseNotificationDetails(row.details);
+      if (details && details.clubId === clubId && Number(details.actorId) === Number(actorId)) {
+        await db.prepare('DELETE FROM notifications WHERE id = ?').bind(row.id).run();
+      }
+    }
+  } catch (err) {
+    /* best-effort cleanup */
+  }
+}
+
+async function clearClubNotifications(db, clubId) {
+  try {
+    await ensureNotificationSchema(db);
+    const { results } = await db.prepare('SELECT id, details FROM notifications').all();
+    for (const row of results || []) {
+      const details = parseNotificationDetails(row.details);
+      if (details && details.clubId === clubId) {
+        await db.prepare('DELETE FROM notifications WHERE id = ?').bind(row.id).run();
+      }
+    }
+  } catch (err) {
+    /* best-effort cleanup */
+  }
+}
+
+async function listNotifications(request, db) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+  await ensureNotificationSchema(db);
+  const [{ results }, unread] = await Promise.all([
+    db
+      .prepare(
+        `SELECT id, kind, title, body, details, read_at, created_at
+         FROM notifications
+         WHERE user_id = ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT 50`
+      )
+      .bind(user.id)
+      .all(),
+    db
+      .prepare('SELECT count(*) AS count FROM notifications WHERE user_id = ? AND read_at IS NULL')
+      .bind(user.id)
+      .first()
+  ]);
+  return json(200, {
+    notifications: (results || []).map(mapNotification),
+    unreadCount: Number(unread && unread.count) || 0
+  });
+}
+
+async function markNotificationRead(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+  await ensureNotificationSchema(db);
+  await db
+    .prepare('UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL')
+    .bind(new Date().toISOString(), id, user.id)
+    .run();
+  return json(200, { ok: true });
+}
+
+async function markAllNotificationsRead(request, db) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+  await ensureNotificationSchema(db);
+  await db
+    .prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL')
+    .bind(new Date().toISOString(), user.id)
+    .run();
+  return json(200, { ok: true });
+}
+
+async function deleteNotification(request, db, id) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+  await ensureNotificationSchema(db);
+  await db
+    .prepare('DELETE FROM notifications WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .run();
+  return json(200, { ok: true, id });
+}
+
 async function loadClubForManagement(db, clubId, user) {
   const club = await db.prepare('SELECT id, user_id, name FROM clubs WHERE id = ?').bind(clubId).first();
   if (!club) return { error: fail(404, 'club_not_found', 'That club no longer exists.') };
@@ -1794,7 +1990,7 @@ async function requestJoinClub(request, db, id) {
 
   await ensureClubsSchema(db);
   const club = await db
-    .prepare('SELECT id, user_id, visibility, invite_token FROM clubs WHERE id = ?')
+    .prepare('SELECT id, user_id, name, visibility, invite_token FROM clubs WHERE id = ?')
     .bind(id)
     .first();
   if (!club) return fail(404, 'club_not_found', 'That club no longer exists.');
@@ -1838,6 +2034,7 @@ async function requestJoinClub(request, db, id) {
   // a private club's invite link already comes from the owner.
   const autoApprove = invited || OFFICIAL_CLUB_IDS.indexOf(id) !== -1;
   const now = new Date().toISOString();
+  let inserted = false;
   try {
     await db
       .prepare(
@@ -1846,8 +2043,34 @@ async function requestJoinClub(request, db, id) {
       )
       .bind(id, user.id, autoApprove ? 'active' : 'pending', now, now)
       .run();
+    inserted = true;
   } catch (err) {
     if (!/UNIQUE|PRIMARY/i.test(String(err && err.message))) throw err;
+  }
+  if (inserted) {
+    if (autoApprove) {
+      await notify(db, {
+        userId: user.id,
+        kind: 'club_join_approved',
+        title: 'You joined a club',
+        body: 'You joined ' + club.name + '.',
+        details: { type: 'club', clubId: id, clubName: club.name }
+      });
+    } else {
+      await notify(db, {
+        userId: club.user_id,
+        kind: 'club_join_request',
+        title: 'New join request',
+        body: user.username + ' asked to join ' + club.name + '.',
+        details: {
+          type: 'club_review',
+          clubId: id,
+          clubName: club.name,
+          actorId: user.id,
+          actorName: user.username
+        }
+      });
+    }
   }
   const payload = await buildMembersPayload(db, id, user);
   return json(201, {
@@ -1877,6 +2100,7 @@ async function leaveClub(request, db, id) {
   if (!existing) return fail(404, 'membership_not_found', 'You are not a member of this club.');
 
   await db.prepare('DELETE FROM club_members WHERE club_id = ? AND user_id = ?').bind(id, user.id).run();
+  if (existing.status === 'pending') await clearJoinRequestNotifications(db, id, user.id);
   const row = await fetchClubRow(db, id, user.id);
   return json(200, {
     ok: true,
@@ -1912,6 +2136,14 @@ async function approveClubMember(request, db, id, memberId) {
       )
       .bind(new Date().toISOString(), id, targetId)
       .run();
+    await clearJoinRequestNotifications(db, id, targetId);
+    await notify(db, {
+      userId: target.user_id,
+      kind: 'club_join_approved',
+      title: 'Join request approved',
+      body: 'Your request to join ' + access.club.name + ' was approved — you are now a member.',
+      details: { type: 'club', clubId: id, clubName: access.club.name }
+    });
   }
   const payload = await buildMembersPayload(db, id, user);
   return json(200, { ok: true, ...payload });
@@ -1970,6 +2202,16 @@ async function removeClubMember(request, db, id, memberId) {
   if (!target) return fail(404, 'member_not_found', 'That member or request was not found.');
 
   await db.prepare('DELETE FROM club_members WHERE club_id = ? AND user_id = ?').bind(id, targetId).run();
+  if (target.status === 'pending') {
+    await clearJoinRequestNotifications(db, id, targetId);
+    await notify(db, {
+      userId: target.user_id,
+      kind: 'club_join_rejected',
+      title: 'Join request declined',
+      body: 'Your request to join ' + access.club.name + ' was declined.',
+      details: { type: 'club', clubId: id, clubName: access.club.name }
+    });
+  }
   const payload = await buildMembersPayload(db, id, user);
   return json(200, {
     ok: true,

@@ -172,9 +172,9 @@ ADM.news = [
 ADM.services = [
   {
     icon: 'book',
-    name: 'Cultivate Your Soul',
+    name: 'Soul cultivating',
     meta: 'World literature',
-    body: 'Cultivate your soul with literature from all over the world.',
+    body: 'Cultivate your soul with literature and philosophy. It brings enlightenment and inner peace. Read or Edit.',
     view: 'soul'
   },
   {
@@ -182,41 +182,5 @@ ADM.services = [
     name: 'Online consultation',
     meta: '30 minutes · video call',
     body: 'Talk through a symptom, a training plan or a test result without leaving home. You get a written summary afterwards.'
-  },
-  {
-    icon: 'heart',
-    name: 'Annual health check',
-    meta: '45 minutes · in clinic',
-    body: 'Blood pressure, resting heart rate, bloods and a movement screen, with a plan for the next twelve months.'
-  },
-  {
-    icon: 'leaf',
-    name: 'Nutrition & recovery plan',
-    meta: 'Two sessions',
-    body: 'Practical eating and sleep advice built around the training you actually do, not an ideal week.'
-  },
-  {
-    icon: 'shoe',
-    name: 'Running-injury screening',
-    meta: '40 minutes · in clinic',
-    body: 'Gait and strength assessment for niggles that keep coming back, plus a graded return-to-running plan.'
-  },
-  {
-    icon: 'moon',
-    name: 'Sleep & stress coaching',
-    meta: 'Two sessions · video call',
-    body: 'Build a calmer evening routine and a sleep plan that survives busy weeks, travel and heavy training.'
-  },
-  {
-    icon: 'clock',
-    name: 'Race-day preparation',
-    meta: '60 minutes · video call',
-    body: 'Plan your taper, fuelling and pacing for the big day, with a simple checklist for the final week.'
-  },
-  {
-    icon: 'clipboard',
-    name: 'Return-to-running review',
-    meta: '30 minutes · in clinic',
-    body: 'A follow-up check after injury or a long break, confirming you are ready to rebuild your mileage safely.'
   }
 ];

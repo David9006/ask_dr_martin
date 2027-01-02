@@ -405,6 +405,7 @@
 
   function applyAccount(user) {
     var signedIn = Boolean(user);
+    syncNotificationCenterVisibility(signedIn);
     authForm.hidden = signedIn;
     accountPanel.hidden = !signedIn;
 
@@ -423,9 +424,14 @@
       syncSettingsAccess(user);
       syncNewsAccess(user);
       if (identityChanged) {
+        notifications = [];
+        notificationsLoaded = false;
+        notificationKnown = null;
+        setNotificationPanel(false);
         loadFeed(true, { quiet: true });
         loadClubs();
         loadSoulEntries();
+        loadNotifications({ announce: false });
       }
       renderClubInvitePanel();
       syncHeroPlaceholder();
@@ -514,6 +520,313 @@
   });
 
   ADM.auth.onChange(applyAccount);
+
+  /* -------------------------------------------------------- notifications */
+
+  var headerLeft = $('#header-left');
+  var notificationCenter = $('#notification-center');
+  var notificationBell = $('#notification-bell');
+  var notificationCount = $('#notification-count');
+  var notificationPanel = $('#notification-panel');
+  var notificationList = $('#notification-list');
+  var notificationReadAll = $('#notification-read-all');
+  var notifications = [];
+  var notificationsLoaded = false;
+  var notificationsLoading = false;
+  var notificationKnown = null;
+  var notificationPanelOpen = false;
+
+  function syncNotificationCenterVisibility(signedIn) {
+    if (notificationCenter) notificationCenter.hidden = !signedIn;
+    if (headerLeft) headerLeft.classList.toggle('is-signed-out', !signedIn);
+  }
+
+  function formatNotificationTime(value) {
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return '';
+    return date.toLocaleString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  }
+
+  function notificationUnreadCount() {
+    return notifications.filter(function (item) { return !item.read; }).length;
+  }
+
+  function renderNotificationBadge() {
+    var signedIn = Boolean(ADM.auth.getUser());
+    var count = signedIn ? notificationUnreadCount() : 0;
+    if (notificationCount) {
+      notificationCount.hidden = count <= 0;
+      notificationCount.textContent = count > 9 ? '9+' : String(count);
+    }
+    if (notificationBell) {
+      var label = count > 0 ? 'Notifications (' + count + ' unread)' : 'Notifications';
+      notificationBell.title = label;
+      notificationBell.setAttribute('aria-label', label);
+    }
+  }
+
+  function notificationHasDetails(item) {
+    var details = item && item.details;
+    return Boolean(details && typeof details === 'object' && Object.keys(details).length);
+  }
+
+  function renderNotifications(message) {
+    renderNotificationBadge();
+    if (!notificationList) return;
+    if (!ADM.auth.getUser()) {
+      if (notificationReadAll) notificationReadAll.hidden = true;
+      notificationList.innerHTML = '';
+      return;
+    }
+    if (message) {
+      if (notificationReadAll) notificationReadAll.hidden = true;
+      notificationList.innerHTML = '<p class="notification-empty">' + escapeHtml(message) + '</p>';
+      return;
+    }
+    if (!notifications.length) {
+      if (notificationReadAll) notificationReadAll.hidden = true;
+      notificationList.innerHTML = '<p class="notification-empty">No notifications yet.</p>';
+      return;
+    }
+    if (notificationReadAll) notificationReadAll.hidden = notificationUnreadCount() === 0;
+    notificationList.innerHTML = notifications.map(function (item) {
+      var unread = !item.read;
+      var when = formatNotificationTime(item.createdAt);
+      return (
+        '<article class="notification-item' + (unread ? ' unread' : '') + '" data-notification-id="' + escapeHtml(item.id) + '">' +
+          '<div class="notification-item-head">' +
+            '<span class="notification-dot" aria-hidden="true"></span>' +
+            '<strong>' + escapeHtml(item.title) + '</strong>' +
+            (when ? '<time datetime="' + escapeHtml(item.createdAt) + '">' + escapeHtml(when) + '</time>' : '') +
+          '</div>' +
+          '<p class="notification-body">' + escapeHtml(item.body) + '</p>' +
+          (notificationHasDetails(item)
+            ? '<div class="notification-actions">' +
+                '<button class="btn primary small" type="button" data-notification-view="' + escapeHtml(item.id) + '">Check details</button>' +
+              '</div>'
+            : '<div class="notification-actions">' +
+                '<button class="notification-delete" type="button" data-notification-delete="' + escapeHtml(item.id) + '" aria-label="Delete notification" title="Delete notification">' +
+                  '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+                    '<path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12M10 11v5M14 11v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+                  '</svg>' +
+                '</button>' +
+              '</div>') +
+        '</article>'
+      );
+    }).join('');
+  }
+
+  function setNotificationPanel(open) {
+    if (!notificationPanel || !notificationBell) return;
+    notificationPanelOpen = Boolean(open);
+    notificationPanel.hidden = !notificationPanelOpen;
+    notificationBell.setAttribute('aria-expanded', notificationPanelOpen ? 'true' : 'false');
+    if (notificationPanelOpen) loadNotifications({ showLoading: true, announce: false });
+  }
+
+  function loadNotifications(options) {
+    var opts = options || {};
+    if (!ADM.auth.getUser()) {
+      notifications = [];
+      notificationsLoaded = false;
+      notificationKnown = null;
+      renderNotifications();
+      return Promise.resolve();
+    }
+    if (notificationsLoading) return Promise.resolve();
+    notificationsLoading = true;
+    if (opts.showLoading && !notificationsLoaded) renderNotifications('Loading notifications…');
+    return ADM.auth.listNotifications().then(function (payload) {
+      notificationsLoading = false;
+      if (!ADM.auth.getUser()) return;
+      notifications = payload.notifications || [];
+      notificationsLoaded = true;
+      var unread = notifications.filter(function (item) { return !item.read; });
+      if (notificationKnown && opts.announce !== false) {
+        var fresh = unread.filter(function (item) { return !notificationKnown[item.id]; });
+        if (fresh.length) {
+          toast(
+            fresh.length === 1 ? 'New notification: ' + fresh[0].title : 'You have ' + fresh.length + ' new notifications.',
+            'info'
+          );
+          if (notificationBell) {
+            notificationBell.classList.remove('has-alert');
+            void notificationBell.offsetWidth;
+            notificationBell.classList.add('has-alert');
+          }
+        }
+      }
+      var known = {};
+      notifications.forEach(function (item) { known[item.id] = true; });
+      notificationKnown = known;
+      renderNotifications();
+    }).catch(function (err) {
+      notificationsLoading = false;
+      if (opts.showLoading) {
+        renderNotifications(
+          err && err.code === 'offline'
+            ? 'Notifications are unavailable right now.'
+            : 'Could not load notifications.'
+        );
+      }
+    });
+  }
+
+  function setNotificationReadState(predicate) {
+    var changed = false;
+    notifications = notifications.map(function (item) {
+      if (!item.read && predicate(item)) {
+        changed = true;
+        return {
+          id: item.id,
+          kind: item.kind,
+          title: item.title,
+          body: item.body,
+          details: item.details,
+          read: true,
+          createdAt: item.createdAt
+        };
+      }
+      return item;
+    });
+    return changed;
+  }
+
+  function markAllNotificationsRead() {
+    if (!ADM.auth.getUser()) return;
+    if (!setNotificationReadState(function () { return true; })) return;
+    renderNotifications();
+    ADM.auth.markAllNotificationsRead().catch(function () {
+      loadNotifications({ announce: false });
+    });
+  }
+
+  function deleteNotification(id) {
+    var before = notifications.length;
+    notifications = notifications.filter(function (item) { return item.id !== id; });
+    if (notifications.length === before) return;
+    renderNotifications();
+    ADM.auth.deleteNotification(id).catch(function () {
+      loadNotifications({ announce: false });
+    });
+  }
+
+  function scrollToClubCard(clubId) {
+    loadClubs().then(function () {
+      var card = $$('.club-card').filter(function (el) {
+        return el.getAttribute('data-club-id') === clubId;
+      })[0];
+      if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
+
+  function openClubReviewPanel(clubId) {
+    var club = clubById(clubId);
+    if (club) {
+      openClubSettings(club, 'members');
+      return;
+    }
+    loadClubs().then(function () {
+      var fresh = clubById(clubId);
+      if (!fresh) {
+        toast('That club is no longer available.', 'info');
+        return;
+      }
+      openClubSettings(fresh, 'members');
+    });
+  }
+
+  // `details` is supplied by the notification itself, so other features can
+  // plug in their own destinations without changing the notification center.
+  function openNotificationDetails(item) {
+    var details = item && item.details;
+    if (!details || typeof details !== 'object') return;
+    if (details.type === 'club_review' && details.clubId) {
+      activateTab('clubs');
+      openClubReviewPanel(details.clubId);
+      return;
+    }
+    if (details.type === 'club' && details.clubId) {
+      activateTab('clubs');
+      scrollToClubCard(details.clubId);
+      return;
+    }
+    if (typeof details.href === 'string' && details.href) {
+      if (details.href.charAt(0) === '#') {
+        var tab = details.href.slice(1);
+        if (isViewName(tab)) activateTab(tab);
+      } else {
+        location.href = details.href;
+      }
+      return;
+    }
+    if (typeof details.tab === 'string' && isViewName(details.tab)) activateTab(details.tab);
+  }
+
+  function openNotification(item) {
+    if (!item || !notificationHasDetails(item)) return;
+    setNotificationPanel(false);
+    deleteNotification(item.id);
+    openNotificationDetails(item);
+  }
+
+  if (notificationBell) {
+    notificationBell.addEventListener('click', function (event) {
+      event.stopPropagation();
+      setNotificationPanel(!notificationPanelOpen);
+    });
+  }
+
+  if (notificationPanel) {
+    notificationPanel.addEventListener('click', function (event) {
+      event.stopPropagation();
+    });
+  }
+
+  if (notificationList) {
+    notificationList.addEventListener('click', function (event) {
+      var deleteButton = event.target.closest('[data-notification-delete]');
+      if (deleteButton) {
+        deleteNotification(deleteButton.dataset.notificationDelete);
+        return;
+      }
+      var viewButton = event.target.closest('[data-notification-view]');
+      if (!viewButton) return;
+      var id = viewButton.dataset.notificationView;
+      var item = notifications.filter(function (entry) { return entry.id === id; })[0];
+      if (item) openNotification(item);
+    });
+  }
+
+  if (notificationReadAll) {
+    notificationReadAll.addEventListener('click', markAllNotificationsRead);
+  }
+
+  document.addEventListener('click', function () {
+    if (notificationPanelOpen) setNotificationPanel(false);
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && notificationPanelOpen) setNotificationPanel(false);
+  });
+
+  window.addEventListener('focus', function () {
+    if (ADM.auth.getUser()) loadNotifications();
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && ADM.auth.getUser()) loadNotifications();
+  });
+
+  setInterval(function () {
+    if (ADM.auth.getUser()) loadNotifications();
+  }, 15000);
 
   /* ------------------------------------------------------------ data views */
 
@@ -609,13 +922,7 @@
 
   var serviceIcons = {
     book: '<path d="M4 5.5c2.5-.8 5.5-.6 8 1 2.5-1.6 5.5-1.8 8-1V19c-2.5-.8-5.5-.6-8 1-2.5-1.6-5.5-1.8-8-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 6.5V20" fill="none" stroke="currentColor" stroke-width="1.6"/>',
-    chat: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 9h8M8 12h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
-    heart: '<path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
-    leaf: '<path d="M20 4c-8 0-14 4-14 11a5 5 0 0 0 5 5c7 0 9-6 9-16z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 20c1-6 4-9 8-11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
-    shoe: '<path d="M3 15h6l3-4 4 1 5 3v3H3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 11l2 2M13 12l1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
-    moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
-    clock: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
-    clipboard: '<path d="M9 5H7a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 4.5h6V7H9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 13l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
+    chat: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 9h8M8 12h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'
   };
 
   function allClubs() {
@@ -773,7 +1080,7 @@
       }
 
       return (
-        '<article class="item club-card' + (nearby ? ' is-nearby' : '') + (isOwner ? ' is-mine' : '') + (isJoined ? ' is-joined' : '') + '">' +
+        '<article class="item club-card' + (nearby ? ' is-nearby' : '') + (isOwner ? ' is-mine' : '') + (isJoined ? ' is-joined' : '') + '" data-club-id="' + escapeHtml(club.id) + '">' +
           '<div class="club-badges">' + badges.join('') + '</div>' +
           '<h3>' + escapeHtml(club.name) + '</h3>' +
           (club.author ? '<p class="item-meta club-host">Hosted by ' + (club.authorRole ? userNameHtml(club.author, club.authorRole) : escapeHtml(club.author)) + '</p>' : '') +
@@ -1265,6 +1572,7 @@
       if (clubSettingsClubId !== clubId) return;
       if (payload) handleMembersPayload(payload);
       toast(successMessage, 'success');
+      loadNotifications({ announce: false });
     }).catch(function (err) {
       clubMembersBusy = false;
       if (clubSettingsClubId !== clubId) return;
@@ -1683,7 +1991,7 @@
     if (soulModalLead) {
       soulModalLead.textContent = entry
         ? 'Update the tag or content for this entry.'
-        : 'Add a tag and some content to share on the Cultivate Your Soul page.';
+        : 'Add a tag and some content to share on the Soul cultivating page.';
     }
     if (soulSubmit) {
       soulSubmit.disabled = soulBusy;
@@ -2035,6 +2343,7 @@
             closeModal(clubModal);
           }
           toast(wasPending ? 'Join request cancelled.' : 'You left ' + leaveClub.name + '.', 'success');
+          loadNotifications({ announce: false });
         }).catch(function (err) {
           renderClubs();
           if (err && err.code === 'invalid_session') {
@@ -2072,6 +2381,7 @@
         } else {
           toast('You joined ' + joinClub.name + '.', 'success');
         }
+        loadNotifications({ announce: false });
       }).catch(function (err) {
         renderClubs();
         if (err && err.code === 'invalid_session') {
@@ -2115,6 +2425,7 @@
             : 'You joined ' + club.name + '.',
           'success'
         );
+        loadNotifications({ announce: false });
       }).catch(function (err) {
         clubInvite.busy = false;
         renderClubInvitePanel();

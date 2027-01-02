@@ -78,7 +78,21 @@ CREATE TABLE IF NOT EXISTS club_members (
   PRIMARY KEY (club_id, user_id)
 );
 
--- Entries added from Services > Cultivate Your Soul.
+-- In-app notifications shown from the bell icon in the header. The table is
+-- feature-agnostic: `kind` names the event and `details` is optional JSON that
+-- tells the client what "Check details" should open (NULL shows a delete icon).
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'general',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  details TEXT,
+  read_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- Entries added from Services > Soul cultivating.
 CREATE TABLE IF NOT EXISTS soul_entries (
   id TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -112,5 +126,6 @@ CREATE INDEX IF NOT EXISTS clubs_created ON clubs (created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS clubs_invite_token ON clubs (invite_token) WHERE invite_token IS NOT NULL;
 CREATE INDEX IF NOT EXISTS club_members_user ON club_members (user_id, status);
 CREATE INDEX IF NOT EXISTS club_members_club ON club_members (club_id, status);
+CREATE INDEX IF NOT EXISTS notifications_user_created ON notifications (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS soul_entries_created ON soul_entries (created_at DESC);
 CREATE INDEX IF NOT EXISTS news_date ON news (date DESC, created_at DESC);
