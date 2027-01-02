@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS club_members (
   PRIMARY KEY (club_id, user_id)
 );
 
--- Entries added from Services > Cultivate Your Soul.
+-- Entries added from Services > Soul cultivating.
 CREATE TABLE IF NOT EXISTS soul_entries (
   id TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
