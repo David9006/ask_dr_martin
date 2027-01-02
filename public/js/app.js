@@ -165,6 +165,7 @@
     setSoulView(false);
     if (name === 'clubs') ensureClubLocation();
     if (name === 'home') fitLatestPreview();
+    refreshNewsToggles(tabPanels[name]);
     syncHeroPlaceholder();
 
     if (!options || options.updateHash !== false) replaceHash(name);
@@ -380,6 +381,15 @@
     return normalizeAccountRole(user && user.role);
   }
 
+  function canAddNews(user) {
+    return Boolean(user) && accountRole(user) !== 'user';
+  }
+
+  function syncNewsAccess(user) {
+    if (!newsAddButton) return;
+    newsAddButton.hidden = !canAddNews(user);
+  }
+
   function applyAccountRoleName(user) {
     if (!accountName) return;
     var role = accountRole(user);
@@ -410,6 +420,7 @@
       accountPanel.title = user.email;
       applyAccountRoleName(user);
       syncSettingsAccess(user);
+      syncNewsAccess(user);
       if (identityChanged) {
         loadFeed(true, { quiet: true });
         loadClubs();
@@ -422,6 +433,7 @@
 
     applyAccountRoleName(null);
     syncSettingsAccess(null);
+    syncNewsAccess(null);
     renderQAList();
     renderHome();
     renderClubInvitePanel();
@@ -555,6 +567,18 @@
   // Set when the page is opened from a private club's invite link.
   var clubInvite = { id: '', token: '', club: null, invited: false, busy: false };
   var newsList = $('#news-list');
+  var newsAddButton = $('#open-add-news');
+  var newsModal = $('#news-modal');
+  var newsForm = $('#news-form');
+  var newsTitleInput = $('#news-title');
+  var newsDateInput = $('#news-date');
+  var newsBodyInput = $('#news-body');
+  var newsFormError = $('#news-form-error');
+  var newsSubmit = $('#news-submit');
+  var remoteNews = [];
+  var newsLoadRun = 0;
+  var newsBusy = false;
+  var expandedNews = {};
   var servicesGrid = $('#services-grid');
   var soulForm = $('#soul-form');
   var soulModal = $('#soul-modal');
@@ -1305,18 +1329,241 @@
     openModal(clubDeleteModal);
   }
 
+  function normalizeNewsArticle(raw, fallbackId) {
+    if (!raw || typeof raw !== 'object') return null;
+    var title = String(raw.title == null ? '' : raw.title).trim();
+    var body = String(raw.body == null ? '' : raw.body).replace(/\r\n?/g, '\n').trim();
+    if (!title || !body) return null;
+    return {
+      id: raw.id ? String(raw.id) : fallbackId,
+      date: raw.date ? String(raw.date) : '',
+      title: title,
+      body: body,
+      createdAt: raw.createdAt ? String(raw.createdAt) : ''
+    };
+  }
+
+  function newsTimeValue(item) {
+    var parsed = new Date(item.createdAt || item.date || '').getTime();
+    return isNaN(parsed) ? 0 : parsed;
+  }
+
+  function allNews() {
+    var items = [];
+    var seen = {};
+    remoteNews.forEach(function (item) {
+      if (!item || seen[item.id]) return;
+      seen[item.id] = true;
+      items.push(item);
+    });
+    (ADM.news || []).forEach(function (raw, index) {
+      var item = normalizeNewsArticle(raw, 'seed-news-' + index);
+      if (!item || seen[item.id]) return;
+      seen[item.id] = true;
+      items.push(item);
+    });
+    items.sort(function (left, right) {
+      var leftDate = String(left.date || '');
+      var rightDate = String(right.date || '');
+      if (leftDate !== rightDate) return leftDate < rightDate ? 1 : -1;
+      return newsTimeValue(right) - newsTimeValue(left);
+    });
+    return items;
+  }
+
+  function newsArticleHtml(item) {
+    var expanded = Boolean(expandedNews[item.id]);
+    return (
+      '<li class="news-item" data-news-id="' + escapeHtml(item.id) + '">' +
+        '<time datetime="' + escapeHtml(item.date) + '">' + escapeHtml(formatDate(item.date, true)) + '</time>' +
+        '<h3>' + escapeHtml(item.title) + '</h3>' +
+        '<p class="news-body' + (expanded ? '' : ' is-collapsed') + '">' + escapeHtml(item.body) + '</p>' +
+        '<button class="btn ghost small news-toggle" type="button" data-news-toggle="' + escapeHtml(item.id) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" hidden>' + (expanded ? 'Show less' : 'Read more') + '</button>' +
+      '</li>'
+    );
+  }
+
+  function measureNewsBodyHeight(body) {
+    var collapsed = body.classList.contains('is-collapsed');
+    if (collapsed) body.classList.remove('is-collapsed');
+    var height = body.scrollHeight;
+    if (collapsed) body.classList.add('is-collapsed');
+    return height;
+  }
+
+  function refreshNewsToggles(scope) {
+    var root = scope || document;
+    if (!root || !root.querySelectorAll) return;
+    $$('.news-item', root).forEach(function (item) {
+      var body = $('.news-body', item);
+      var toggle = $('.news-toggle', item);
+      if (!body || !toggle) return;
+      if (!body.getClientRects().length) return;
+      var style = window.getComputedStyle(body);
+      var lineHeight = parseFloat(style.lineHeight);
+      if (!isFinite(lineHeight) || lineHeight <= 0) {
+        lineHeight = parseFloat(style.fontSize) * 1.65 || 22;
+      }
+      var fullHeight = measureNewsBodyHeight(body);
+      var id = item.getAttribute('data-news-id') || '';
+      var expanded = Boolean(expandedNews[id]);
+      var overflows = fullHeight > lineHeight * 15 + 1;
+      if (!overflows) {
+        if (id) delete expandedNews[id];
+        body.classList.remove('is-collapsed');
+        toggle.hidden = true;
+        toggle.textContent = 'Read more';
+        toggle.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      body.classList.toggle('is-collapsed', !expanded);
+      toggle.hidden = false;
+      toggle.textContent = expanded ? 'Show less' : 'Read more';
+      toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    });
+  }
+
   function renderNews() {
     if (!newsList) return;
-    newsList.innerHTML = ADM.news.map(function (item) {
-      return (
-        '<li class="news-item">' +
-          '<time datetime="' + escapeHtml(item.date) + '">' + escapeHtml(formatDate(item.date, true)) + '</time>' +
-          '<h3>' + escapeHtml(item.title) + '</h3>' +
-          '<p>' + escapeHtml(item.body) + '</p>' +
-        '</li>'
-      );
-    }).join('');
+    newsList.innerHTML = allNews().map(newsArticleHtml).join('');
+    refreshNewsToggles(newsList);
   }
+
+  function loadNews() {
+    if (!ADM.auth || typeof ADM.auth.listNews !== 'function') {
+      renderNews();
+      return;
+    }
+    newsLoadRun += 1;
+    var run = newsLoadRun;
+    ADM.auth.listNews().then(function (list) {
+      if (run !== newsLoadRun) return;
+      remoteNews = (Array.isArray(list) ? list : []).map(function (item, index) {
+        return normalizeNewsArticle(item, 'remote-news-' + index);
+      }).filter(Boolean);
+      renderNews();
+      renderHome();
+    }).catch(function () {
+      if (run !== newsLoadRun) return;
+      renderNews();
+      renderHome();
+    });
+  }
+
+  function setNewsError(message) {
+    if (!newsFormError) return;
+    newsFormError.textContent = message || '';
+    newsFormError.hidden = !message;
+  }
+
+  function setNewsBusy(busy) {
+    newsBusy = Boolean(busy);
+    if (!newsSubmit) return;
+    newsSubmit.disabled = newsBusy;
+    newsSubmit.textContent = newsBusy ? 'Publishing…' : 'Publish news';
+  }
+
+  function todayDateValue() {
+    var now = new Date();
+    var month = String(now.getMonth() + 1).padStart(2, '0');
+    var day = String(now.getDate()).padStart(2, '0');
+    return now.getFullYear() + '-' + month + '-' + day;
+  }
+
+  function openNewsModal() {
+    if (!canAddNews(ADM.auth.getUser())) {
+      toast('Only administrators and the Owner can add news articles.', 'error');
+      return;
+    }
+    if (newsForm) newsForm.reset();
+    if (newsDateInput) newsDateInput.value = todayDateValue();
+    setNewsError('');
+    setNewsBusy(false);
+    openModal(newsModal);
+  }
+
+  if (newsAddButton) {
+    newsAddButton.addEventListener('click', openNewsModal);
+  }
+
+  if (newsForm) {
+    newsForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (newsBusy) return;
+      if (!canAddNews(ADM.auth.getUser())) {
+        closeModal(newsModal);
+        toast('Only administrators and the Owner can add news articles.', 'error');
+        return;
+      }
+      var title = newsTitleInput ? newsTitleInput.value.trim() : '';
+      var articleBody = newsBodyInput ? newsBodyInput.value.trim() : '';
+      var date = newsDateInput ? newsDateInput.value.trim() : '';
+      setNewsError('');
+      if (!title) {
+        setNewsError('Enter a title for the news article.');
+        if (newsTitleInput) newsTitleInput.focus();
+        return;
+      }
+      if (title.length > 200) {
+        setNewsError('Keep the title to 200 characters or fewer.');
+        if (newsTitleInput) newsTitleInput.focus();
+        return;
+      }
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        setNewsError('Choose a valid date for the article.');
+        if (newsDateInput) newsDateInput.focus();
+        return;
+      }
+      if (!articleBody) {
+        setNewsError('Write the news article content.');
+        if (newsBodyInput) newsBodyInput.focus();
+        return;
+      }
+      if (articleBody.length > 12000) {
+        setNewsError('Keep the article to 12000 characters or fewer.');
+        if (newsBodyInput) newsBodyInput.focus();
+        return;
+      }
+
+      setNewsBusy(true);
+      ADM.auth.createNews({ title: title, body: articleBody, date: date }).then(function (article) {
+        setNewsBusy(false);
+        var normalized = normalizeNewsArticle(article, 'news-' + Date.now());
+        if (normalized) {
+          remoteNews = [normalized].concat(remoteNews.filter(function (item) {
+            return item.id !== normalized.id;
+          }));
+        }
+        closeModal(newsModal);
+        renderNews();
+        renderHome();
+        toast('News article published.', 'success');
+      }).catch(function (err) {
+        setNewsBusy(false);
+        if (err && err.code === 'invalid_session') {
+          closeModal(newsModal);
+          promptLogin('Your session expired — log in again to add news.');
+          return;
+        }
+        if (err && err.code === 'forbidden') {
+          closeModal(newsModal);
+          toast(err.message || 'Only administrators and the Owner can add news articles.', 'error');
+          return;
+        }
+        setNewsError(err && err.message ? err.message : 'Could not publish the article. Try again.');
+      });
+    });
+  }
+
+  document.addEventListener('click', function (event) {
+    var toggle = event.target.closest('[data-news-toggle]');
+    if (!toggle) return;
+    var id = toggle.getAttribute('data-news-toggle');
+    if (!id) return;
+    if (expandedNews[id]) delete expandedNews[id];
+    else expandedNews[id] = true;
+    refreshNewsToggles();
+  });
 
   function renderServices() {
     if (!servicesGrid) return;
@@ -4133,6 +4380,7 @@
     homePreviewTimer = setTimeout(function () {
       homePreviewTimer = null;
       fitLatestPreview();
+      refreshNewsToggles();
     }, 80);
   });
 
@@ -4183,15 +4431,8 @@
     if (serviceStat) serviceStat.textContent = String(ADM.services.length);
 
     if (homeNews) {
-      homeNews.innerHTML = ADM.news.slice(0, 2).map(function (item) {
-        return (
-          '<li class="news-item">' +
-            '<time datetime="' + escapeHtml(item.date) + '">' + escapeHtml(formatDate(item.date, true)) + '</time>' +
-            '<h3>' + escapeHtml(item.title) + '</h3>' +
-            '<p>' + escapeHtml(item.body) + '</p>' +
-          '</li>'
-        );
-      }).join('');
+      homeNews.innerHTML = allNews().slice(0, 2).map(newsArticleHtml).join('');
+      refreshNewsToggles(homeNews);
     }
   }
 
@@ -4563,6 +4804,7 @@
   renderGuidelines();
   renderQAList();
   renderHome();
+  loadNews();
   applyAccount(ADM.auth.getUser());
   ADM.auth.restore().then(function (user) {
     if (user) applyAccount(user);

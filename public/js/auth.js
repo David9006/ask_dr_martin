@@ -394,6 +394,18 @@
     return request('/api/soul-entries/' + encodeURIComponent(id), { method: 'DELETE' });
   }
 
+  function listNews() {
+    return request('/api/news').then(function (payload) {
+      return payload.news || [];
+    });
+  }
+
+  function createNews(article) {
+    return request('/api/news', { method: 'POST', body: article }).then(function (payload) {
+      return payload.article || null;
+    });
+  }
+
   function resolveCity(city) {
     return request('/api/geo/geocode?city=' + encodeURIComponent(city)).then(function (payload) {
       return {
@@ -462,6 +474,8 @@
     createSoulEntry: createSoulEntry,
     updateSoulEntry: updateSoulEntry,
     deleteSoulEntry: deleteSoulEntry,
+    listNews: listNews,
+    createNews: createNews,
     getSettings: getSettings,
     saveSettings: saveSettings
   };

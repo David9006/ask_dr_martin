@@ -146,6 +146,16 @@ const SOUL_ENTRIES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS soul_entries (
 )`;
 const SOUL_ENTRIES_INDEX_SQL = 'CREATE INDEX IF NOT EXISTS soul_entries_created ON soul_entries (created_at DESC)';
 let soulSchemaReady = false;
+const NEWS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS news (
+  id TEXT PRIMARY KEY,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  date TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)`;
+const NEWS_INDEX_SQL = 'CREATE INDEX IF NOT EXISTS news_date ON news (date DESC, created_at DESC)';
+let newsSchemaReady = false;
 const CLUB_CITY_MIGRATION_KEY = 'clubs.city.normalized.v1';
 
 // The four sample clubs from the textbook are seeded as official, open clubs
@@ -219,6 +229,17 @@ async function ensureSoulSchema(db) {
     /* older SQLite builds may skip the optional index */
   }
   soulSchemaReady = true;
+}
+
+async function ensureNewsSchema(db) {
+  if (newsSchemaReady) return;
+  await ensureTable(db, 'news', NEWS_TABLE_SQL);
+  try {
+    await db.prepare(NEWS_INDEX_SQL).run();
+  } catch (err) {
+    /* older SQLite builds may skip the optional index */
+  }
+  newsSchemaReady = true;
 }
 
 async function seedOfficialClubs(db) {
@@ -420,6 +441,10 @@ export async function handleApi(request, env, options = {}) {
         return await listSoulEntries(request, db);
       case 'POST /soul-entries':
         return await createSoulEntry(request, db);
+      case 'GET /news':
+        return await listNews(request, db);
+      case 'POST /news':
+        return await createNews(request, db);
       case 'GET /geo/reverse':
         return await reverseGeocode(request);
       case 'GET /geo/geocode':
@@ -2229,6 +2254,103 @@ async function deleteSoulEntry(request, db, id) {
 
   await db.prepare('DELETE FROM soul_entries WHERE id = ? AND user_id = ?').bind(id, user.id).run();
   return json(200, { ok: true, id });
+}
+
+/* ------------------------------------------------------------------ news */
+
+const MAX_NEWS_TITLE = 200;
+const MAX_NEWS_BODY = 12000;
+const NEWS_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function normalizeNewsDate(value) {
+  const raw = cleanSingleLine(value);
+  if (!raw) return new Date().toISOString().slice(0, 10);
+  if (!NEWS_DATE_RE.test(raw)) return '';
+  const parsed = new Date(`${raw}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== raw) return '';
+  return raw;
+}
+
+function mapNewsArticle(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    body: row.body,
+    date: row.date,
+    createdAt: row.created_at
+  };
+}
+
+async function listNews(request, db) {
+  await ensureNewsSchema(db);
+  const { results } = await db
+    .prepare(
+      `SELECT id, title, body, date, created_at
+       FROM news
+       ORDER BY date DESC, created_at DESC, id DESC
+       LIMIT 500`
+    )
+    .all();
+  return json(200, { news: (results || []).map(mapNewsArticle) });
+}
+
+function parseNewsInput(body) {
+  const title = cleanSingleLine(body.title);
+  if (!title) return { error: { code: 'invalid_news_title', message: 'Enter a title for the news article.' } };
+  if (title.length > MAX_NEWS_TITLE) {
+    return {
+      error: {
+        code: 'invalid_news_title',
+        message: `Keep the title to ${MAX_NEWS_TITLE} characters or fewer.`
+      }
+    };
+  }
+  const content = cleanMultiline(body.body);
+  if (!content) return { error: { code: 'invalid_news_body', message: 'Write the news article content.' } };
+  if (content.length > MAX_NEWS_BODY) {
+    return {
+      error: {
+        code: 'invalid_news_body',
+        message: `Keep the article to ${MAX_NEWS_BODY} characters or fewer.`
+      }
+    };
+  }
+  const date = normalizeNewsDate(body.date);
+  if (!date) return { error: { code: 'invalid_news_date', message: 'Choose a valid date for the article.' } };
+  return { title, content, date };
+}
+
+async function createNews(request, db) {
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+  if (!isAdminRole(user.role)) {
+    return fail(403, 'forbidden', 'Only administrators and the Owner can add news articles.');
+  }
+
+  const body = await readJson(request);
+  const parsed = parseNewsInput(body);
+  if (parsed.error) return fail(400, parsed.error.code, parsed.error.message);
+
+  await ensureNewsSchema(db);
+  const now = new Date().toISOString();
+  const id = `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  await db
+    .prepare(
+      `INSERT INTO news (id, created_by, title, body, date, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    .bind(id, user.id, parsed.title, parsed.content, parsed.date, now)
+    .run();
+
+  return json(201, {
+    article: {
+      id,
+      title: parsed.title,
+      body: parsed.content,
+      date: parsed.date,
+      createdAt: now
+    }
+  });
 }
 
 /* --------------------------------------------------------------- settings */

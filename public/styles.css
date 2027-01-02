@@ -1358,6 +1358,22 @@ main {
   color: var(--ink-soft);
 }
 
+.news-item p.news-body {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.news-item p.news-body.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 15;
+  overflow: hidden;
+}
+
+.news-toggle {
+  margin-top: 8px;
+}
+
 /* -------------------------------- buttons ------------------------------ */
 
 .btn {

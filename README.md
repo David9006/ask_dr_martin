@@ -21,12 +21,12 @@
 | 顶栏 | 五个标签页 **HOME / CLUBS / NEWS / SERVICES / Q&A**，支持鼠标、键盘 `←` `→` `Home` `End` 以及 `#qa`、`#soul` 这样的 hash 深链接；右侧是账户表单和 ⚙ User settings |
 | HOME | 医生简介、Answers on file / Clubs / Services 实时统计、Latest answer 卡片、四个入口卡片、最新两条新闻 |
 | CLUBS | 示例/官方 club + 用户创建的 club；自己的 → 已加入的 → 其他，支持创建、加入审核、退出、成员与角色管理（owner/moderator/member） |
-| NEWS | 诊所时间、社区活动等示例新闻 |
+| NEWS | 诊所时间、社区活动等新闻；超过 15 行的文章默认折叠为 15 行，可点 **Read more** / **Show less** 展开或收起；管理员和 Owner 可点 **Add news** 在弹窗中填写标题、日期和正文发布新文章 |
 | SERVICES | 8 张服务卡片；点击 **Cultivate Your Soul** 进入世界文学详情页（`#soul`）：顶部为搜索框与 **Add entry** 按钮，点击按钮在弹窗中填写标签与内容创建条目（仅登录用户可创建），下方条目列表按标签+内容展示并支持搜索过滤；条目的创建者可以用 **Edit** / **Delete** 修改或删除自己的条目；其余为在线问诊、体检、营养与恢复计划、跑步损伤筛查、睡眠与压力辅导、比赛日准备、复跑评估 |
 | Q&A | 默认显示公开问题列表，点某条问题进入回答视图，`← All questions` 返回列表 |
 | 横幅 | 课本原图的横幅 + 可交互的提问框；提交问题会自动切到 Q&A 并显示回答 |
 
-示例俱乐部会作为官方 club（Dr. Martin）与用户创建的 club 一起存在 D1；新闻、服务、跑步指南以及内置归档问答仍是 `public/js/data.js` 中的示例数据。
+示例俱乐部会作为官方 club（Dr. Martin）与用户创建的 club 一起存在 D1；服务、跑步指南以及内置归档问答仍是 `public/js/data.js` 中的示例数据；NEWS 页保留示例新闻，并显示管理员和 Owner 发布到 D1 的新文章。
 
 #### 快速开始
 
@@ -79,7 +79,7 @@ npm start
 - 点 `Sign Up`：按 **Email → Username → Password → Repeat Password** 填写，再点一次 `Sign Up` 完成注册。用户名 3–20 位字母、数字、`.`、`_`、`-`，全站唯一（不区分大小写），会显示在 Q&A 的作者名和 Dr. Martin 的问候语里。
 - 点 `Login`：只用 **Email + Password**（密码至少 8 位）；用户名不能用来登录。
 - 登录后顶栏显示 `Hi, 用户名` 和 `Log out`；会话保存在浏览器 `localStorage`，30 天过期。
-- **账号角色**：每个账号有普通账号（`user`，默认）、管理员（`admin`）和 Owner（`owner`）三档。**注册只能创建普通账号**（请求里带任何角色都会被忽略）；管理员可以把其他账号设为管理员或改回普通账号，但不能修改自己的角色。Owner 账号固定为 `david90062010@163.com`，权限与管理员相同，但管理员无法改变 Owner 的权限，Owner 也不会被降级。全站所有显示用户名的地方（顶栏、Q&A 与追问、Soul 条目、Club 作者/成员、Users 列表等）都按账号角色显示颜色：**普通账号保持加入角色功能之前的原有文字颜色，管理员为金色，Owner 为紫色**；只改字体颜色，不加背景框或阴影。
+- **账号角色**：每个账号有普通账号（`user`，默认）、管理员（`admin`）和 Owner（`owner`）三档。**注册只能创建普通账号**（请求里带任何角色都会被忽略）；管理员可以把其他账号设为管理员或改回普通账号，但不能修改自己的角色。Owner 账号固定为 `david90062010@163.com`，权限与管理员相同，但管理员无法改变 Owner 的权限，Owner 也不会被降级。管理员和 Owner 可以在 NEWS 页点击 **Add news** 发布新的新闻文章。全站所有显示用户名的地方（顶栏、Q&A 与追问、Soul 条目、Club 作者/成员、Users 列表等）都按账号角色显示颜色：**普通账号保持加入角色功能之前的原有文字颜色，管理员为金色，Owner 为紫色**；只改字体颜色，不加背景框或阴影。
 - **修改账户**：点顶栏 ⚙ 打开 **User settings** 的 **Account** 标签，可以修改用户名、邮箱和密码。修改用户名不需要密码；修改邮箱或设置新密码需要输入当前密码。修改密码后当前设备保持登录，其他设备的会话会失效。系统没有邮件服务，修改邮箱不会验证新地址，之后请用新邮箱登录。
 - 注册目前**不需要**邮箱验证码，也还没有找回密码流程。
 - 同一账号保存的回答会一直在 Q&A 里；换浏览器登录同一账号也能看到，自己的条目显示为 `You · 日期`。
@@ -132,12 +132,12 @@ This document is the **user guide** (how to use the site).
 | Header | Five tabs **HOME / CLUBS / NEWS / SERVICES / Q&A**, with mouse, keyboard `←` `→` `Home` `End` and hash deep links such as `#qa` and `#soul`; the account form and ⚙ User settings sit on the right |
 | HOME | Introduction, live Answers on file / Clubs / Services counts, a Latest answer card, four destination cards and the two most recent news items |
 | CLUBS | Sample/official clubs plus reader-created clubs; own → joined → others ordering, creation, join approval, leaving and member/role management (owner/moderator/member) |
-| NEWS | Sample clinic hours and community news |
+| NEWS | Clinic hours, community news and other updates; articles longer than 15 lines collapse to 15 lines with **Read more** / **Show less**; administrators and the Owner can press **Add news** to publish an article with a title, date and body |
 | SERVICES | Eight service cards; **Cultivate Your Soul** opens the world literature detail page (`#soul`): a search box and **Add entry** button sit at the top, the button opens a dialog to create an entry with a tag and content (signed-in readers only), and the entries below show each tag and content and can be filtered by the search box. The creator of an entry can edit or delete it with the **Edit** / **Delete** buttons. The remaining cards cover consultations, health checks, nutrition/recovery plans, running injury screening, sleep and stress coaching, race-day preparation and return-to-running review |
 | Q&A | Shows the public question list first; opening a question switches to the answer view, and `← All questions` goes back |
 | Hero | Textbook banner image with a live question box; submitting switches to Q&A and shows the answer |
 
-Sample clubs are seeded into D1 (hosted by an official Dr. Martin account) alongside reader-created clubs; news, services, guidelines and the archived Q&A remain sample content in `public/js/data.js`.
+Sample clubs are seeded into D1 (hosted by an official Dr. Martin account) alongside reader-created clubs; services, guidelines and the archived Q&A remain sample content in `public/js/data.js`; the NEWS page keeps sample articles and also shows new articles published to D1 by administrators and the Owner.
 
 #### Quick start
 
@@ -190,7 +190,7 @@ You can browse every tab and read the archived answer without an account. Asking
 - `Sign Up` shows **Email → Username → Password → Repeat Password**; press `Sign Up` again to finish. Usernames are 3–20 characters of letters, digits, `.`, `_` or `-`, unique site-wide (case-insensitive), and appear as the Q&A author and in Dr. Martin's greeting.
 - `Login` takes **email + password only** (password at least 8 characters); usernames cannot be used to log in.
 - When signed in the header shows `Hi, username` and `Log out`; the session lives in browser `localStorage` and expires after 30 days.
-- **Account roles**: every account is a normal account (`user`, the default), an administrator (`admin`) or the Owner (`owner`). **Sign-up only creates normal accounts** (any role in the request is ignored); an administrator can make other accounts administrators or switch them back to normal accounts, but cannot change their own role. The Owner account is fixed to `david90062010@163.com` and has the same permissions as an administrator, except administrators cannot change the Owner's role and the Owner cannot be demoted. Everywhere a username appears (header, Q&A and follow-ups, Soul entries, club hosts/members, Users list and so on) it is coloured by account role: **normal accounts keep the same text colour they had before account roles, administrators are gold and the Owner is purple**; font colour only, with no background box or shadow.
+- **Account roles**: every account is a normal account (`user`, the default), an administrator (`admin`) or the Owner (`owner`). **Sign-up only creates normal accounts** (any role in the request is ignored); an administrator can make other accounts administrators or switch them back to normal accounts, but cannot change their own role. The Owner account is fixed to `david90062010@163.com` and has the same permissions as an administrator, except administrators cannot change the Owner's role and the Owner cannot be demoted. Administrators and the Owner can press **Add news** on the NEWS page to publish new articles. Everywhere a username appears (header, Q&A and follow-ups, Soul entries, club hosts/members, Users list and so on) it is coloured by account role: **normal accounts keep the same text colour they had before account roles, administrators are gold and the Owner is purple**; font colour only, with no background box or shadow.
 - **Editing your account**: open ⚙ **User settings** → **Account** to change your username, email and password. Changing the username needs no password; changing the email or setting a new password requires your current password. A password change keeps this device signed in and signs out your other devices. There is no mail service, so changing your email does not verify ownership of the new address — use the new address to log in afterwards.
 - Sign-up currently needs **no email verification code**, and there is no password-reset flow yet.
 - Answers saved to an account stay in Q&A across browsers; your own entries are labelled `You · date`.

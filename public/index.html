@@ -184,8 +184,13 @@
 
   <section class="tab-panel" id="panel-news" role="tabpanel" aria-labelledby="tab-news" tabindex="0" hidden>
     <div class="card panel-card">
-      <h2>News from the practice</h2>
-      <p class="panel-lead">Clinic hours, community runs and the health campaigns Dr. Martin is part of.</p>
+      <div class="panel-head">
+        <div>
+          <h2>News from the practice</h2>
+          <p class="panel-lead">Clinic hours, community runs and the health campaigns Dr. Martin is part of.</p>
+        </div>
+        <button class="btn primary" type="button" id="open-add-news" hidden>Add news</button>
+      </div>
       <ul class="news-list" id="news-list"></ul>
     </div>
   </section>
@@ -515,6 +520,34 @@
       <button class="btn ghost" type="button" data-close-modal id="cancel-soul-delete">Cancel</button>
       <button class="btn danger" type="button" id="confirm-soul-delete">Delete entry</button>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="news-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="news-modal-title">
+    <button class="modal-close" type="button" data-close-modal aria-label="Close add news dialog">&times;</button>
+    <h2 id="news-modal-title">Add news article</h2>
+    <p class="modal-lead">Publish a new article on the News page.</p>
+    <form id="news-form" method="post" novalidate>
+      <div class="form-row">
+        <label for="news-title">Title</label>
+        <input id="news-title" name="title" type="text" maxlength="200" autocomplete="off" placeholder="e.g. New Saturday clinic hours">
+      </div>
+      <div class="form-row">
+        <label for="news-date">Date</label>
+        <input id="news-date" name="date" type="date">
+      </div>
+      <div class="form-row">
+        <label for="news-body">Article</label>
+        <textarea id="news-body" name="body" rows="10" maxlength="12000" placeholder="Write the news article. Line breaks are preserved."></textarea>
+      </div>
+      <p class="form-error" id="news-form-error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-close-modal>Cancel</button>
+        <button class="btn primary" type="submit" id="news-submit">Publish news</button>
+      </div>
+    </form>
   </div>
 </div>
 
