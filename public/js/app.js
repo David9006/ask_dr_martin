@@ -745,7 +745,7 @@
   function openNotificationDetails(item) {
     var details = item && item.details;
     if (!details || typeof details !== 'object') return;
-    if (details.type === 'club_review' && details.clubId) {
+    if ((details.type === 'club_review' || details.type === 'club_members') && details.clubId) {
       activateTab('clubs');
       openClubReviewPanel(details.clubId);
       return;
