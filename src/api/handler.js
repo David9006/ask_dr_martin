@@ -2087,7 +2087,7 @@ async function leaveClub(request, db, id) {
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
 
   await ensureClubsSchema(db);
-  const club = await db.prepare('SELECT id, user_id FROM clubs WHERE id = ?').bind(id).first();
+  const club = await db.prepare('SELECT id, user_id, name FROM clubs WHERE id = ?').bind(id).first();
   if (!club) return fail(404, 'club_not_found', 'That club no longer exists.');
   if (Number(club.user_id) === Number(user.id)) {
     return fail(400, 'owner_cannot_leave', 'The club owner cannot leave. Delete the club instead.');
@@ -2100,7 +2100,17 @@ async function leaveClub(request, db, id) {
   if (!existing) return fail(404, 'membership_not_found', 'You are not a member of this club.');
 
   await db.prepare('DELETE FROM club_members WHERE club_id = ? AND user_id = ?').bind(id, user.id).run();
-  if (existing.status === 'pending') await clearJoinRequestNotifications(db, id, user.id);
+  if (existing.status === 'pending') {
+    await clearJoinRequestNotifications(db, id, user.id);
+  } else {
+    await notify(db, {
+      userId: club.user_id,
+      kind: 'club_member_left',
+      title: 'Member left club',
+      body: user.username + ' left ' + club.name + '.',
+      details: { type: 'club_members', clubId: id, clubName: club.name }
+    });
+  }
   const row = await fetchClubRow(db, id, user.id);
   return json(200, {
     ok: true,
@@ -2210,6 +2220,14 @@ async function removeClubMember(request, db, id, memberId) {
       title: 'Join request declined',
       body: 'Your request to join ' + access.club.name + ' was declined.',
       details: { type: 'club', clubId: id, clubName: access.club.name }
+    });
+  } else {
+    await notify(db, {
+      userId: target.user_id,
+      kind: 'club_member_removed',
+      title: 'Removed from club',
+      body: 'You were removed from ' + access.club.name + '.',
+      details: null
     });
   }
   const payload = await buildMembersPayload(db, id, user);
