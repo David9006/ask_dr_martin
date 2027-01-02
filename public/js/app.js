@@ -523,7 +523,6 @@
 
   /* -------------------------------------------------------- notifications */
 
-  var headerLeft = $('#header-left');
   var notificationCenter = $('#notification-center');
   var notificationBell = $('#notification-bell');
   var notificationCount = $('#notification-count');
@@ -538,7 +537,6 @@
 
   function syncNotificationCenterVisibility(signedIn) {
     if (notificationCenter) notificationCenter.hidden = !signedIn;
-    if (headerLeft) headerLeft.classList.toggle('is-signed-out', !signedIn);
   }
 
   function formatNotificationTime(value) {
