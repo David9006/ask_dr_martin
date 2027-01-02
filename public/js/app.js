@@ -367,6 +367,23 @@
 
   var appliedUserId;
 
+  function accountRole(user) {
+    if (!user) return 'user';
+    return user.role === 'owner' || user.role === 'admin' ? user.role : 'user';
+  }
+
+  function applyAccountRoleName(user) {
+    if (!accountName) return;
+    var role = accountRole(user);
+    accountName.classList.remove('role-user', 'role-admin', 'role-owner');
+    accountName.classList.add('role-' + role);
+    accountName.title = role === 'owner'
+      ? 'Owner'
+      : role === 'admin'
+        ? 'Administrator'
+        : 'Member';
+  }
+
   function applyAccount(user) {
     var signedIn = Boolean(user);
     authForm.hidden = signedIn;
@@ -383,6 +400,8 @@
     if (signedIn) {
       accountName.textContent = user.username;
       accountPanel.title = user.email;
+      applyAccountRoleName(user);
+      syncSettingsAccess(user);
       if (identityChanged) {
         loadFeed(true, { quiet: true });
         loadClubs();
@@ -393,6 +412,8 @@
       return;
     }
 
+    applyAccountRoleName(null);
+    syncSettingsAccess(null);
     renderQAList();
     renderHome();
     renderClubInvitePanel();
@@ -2166,11 +2187,17 @@
   var keyInput = $('#ai-key');
   var toggleKeyButton = $('#toggle-key');
   var hintEl = $('#settings-hint');
-  var settingsTabs = $$('.settings-tab');
+  var settingsTabs = $$('.settings-tab[data-settings-tab]');
   var settingsPanels = {
     account: $('#settings-panel-account'),
-    ai: $('#settings-panel-ai')
+    ai: $('#settings-panel-ai'),
+    users: $('#settings-panel-users')
   };
+  var settingsUsersTab = $('#settings-tab-users');
+  var adminUsersBody = $('#admin-users-body');
+  var adminUsers = [];
+  var adminUsersBusy = false;
+  var adminUsersRun = 0;
   var accountForm = $('#account-form');
   var accountSignedOut = $('#account-signed-out');
   var accountUsernameInput = $('#account-username');
@@ -2182,6 +2209,30 @@
   var accountSaveButton = $('#account-save');
   var accountResetButton = $('#account-reset');
   var accountBusy = false;
+
+  function canManageAccounts(user) {
+    return Boolean(user && (user.role === 'admin' || user.role === 'owner'));
+  }
+
+  function accountRoleLabel(role) {
+    if (role === 'owner') return 'Owner';
+    if (role === 'admin') return 'Admin';
+    return 'User';
+  }
+
+  function syncSettingsAccess(user) {
+    var allowed = canManageAccounts(user);
+    if (settingsUsersTab) settingsUsersTab.hidden = !allowed;
+    if (!allowed) {
+      adminUsersRun += 1;
+      adminUsersBusy = false;
+      adminUsers = [];
+      if (adminUsersBody) adminUsersBody.innerHTML = '';
+      if (settingsPanels.users && !settingsPanels.users.hidden) {
+        setSettingsTab(user ? 'account' : 'ai');
+      }
+    }
+  }
 
   function fillSettingsForm() {
     var settings = ai.loadSettings();
@@ -2219,9 +2270,74 @@
     }
   }
 
+  function renderAdminUsers() {
+    if (!adminUsersBody) return;
+    if (!adminUsers.length) {
+      adminUsersBody.innerHTML = '<p class="member-empty">No accounts found.</p>';
+      return;
+    }
+    var me = ADM.auth.getUser();
+    adminUsersBody.innerHTML = adminUsers.map(function (item) {
+      var role = accountRole(item);
+      var isSelf = me && Number(me.id) === Number(item.id);
+      var actions = '<span class="role-badge ' + role + '">' + escapeHtml(accountRoleLabel(role)) + '</span>';
+      if (isSelf) {
+        actions += '<span class="member-you">(you)</span>';
+      } else if (role !== 'owner') {
+        var nextRole = role === 'admin' ? 'user' : 'admin';
+        actions +=
+          '<button class="btn ghost small" type="button" data-user-role="' + nextRole +
+          '" data-user-id="' + escapeHtml(item.id) + '">' +
+            (nextRole === 'admin' ? 'Make admin' : 'Make user') +
+          '</button>';
+      }
+      return (
+        '<div class="admin-user">' +
+          '<div class="admin-user-who">' +
+            '<span class="admin-user-name">' + escapeHtml(item.username || '') + '</span>' +
+            '<span class="admin-user-email">' + escapeHtml(item.email || '') + '</span>' +
+          '</div>' +
+          '<div class="admin-user-actions">' + actions + '</div>' +
+        '</div>'
+      );
+    }).join('');
+  }
+
+  function loadAdminUsers() {
+    if (!adminUsersBody || adminUsersBusy) return;
+    if (!canManageAccounts(ADM.auth.getUser())) return;
+    adminUsersBusy = true;
+    var run = ++adminUsersRun;
+    adminUsersBody.innerHTML = '<p class="member-empty">Loading accounts…</p>';
+    ADM.auth.listAdminUsers().then(function (users) {
+      if (run !== adminUsersRun) return;
+      adminUsersBusy = false;
+      adminUsers = users || [];
+      renderAdminUsers();
+    }).catch(function (err) {
+      if (run !== adminUsersRun) return;
+      adminUsersBusy = false;
+      adminUsers = [];
+      if (err && err.code === 'forbidden') {
+        adminUsersBody.innerHTML = '<p class="form-error">Only administrators can manage accounts.</p>';
+        return;
+      }
+      if (err && err.code === 'invalid_session') {
+        adminUsersBody.innerHTML = '<p class="form-error">Your session expired — log in again to manage accounts.</p>';
+        return;
+      }
+      adminUsersBody.innerHTML = '<p class="form-error">' +
+        escapeHtml(err && err.message ? err.message : 'Could not load accounts. Check the connection and try again.') +
+      '</p>';
+    });
+  }
+
   function setSettingsTab(name) {
-    if (!settingsPanels.account || !settingsPanels.ai) return;
-    if (name !== 'account' && name !== 'ai') name = 'account';
+    if (!settingsPanels.account || !settingsPanels.ai || !settingsPanels.users) return;
+    if (name !== 'account' && name !== 'ai' && name !== 'users') name = 'account';
+    if (name === 'users' && !canManageAccounts(ADM.auth.getUser())) {
+      name = ADM.auth.getUser() ? 'account' : 'ai';
+    }
     settingsTabs.forEach(function (tab) {
       var active = tab.dataset.settingsTab === name;
       tab.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -2229,13 +2345,18 @@
     });
     settingsPanels.account.hidden = name !== 'account';
     settingsPanels.ai.hidden = name !== 'ai';
+    settingsPanels.users.hidden = name !== 'users';
+    if (name === 'users') loadAdminUsers();
   }
 
   function openSettings(preferredTab) {
-    var signedIn = Boolean(ADM.auth.getUser());
+    var user = ADM.auth.getUser();
+    var signedIn = Boolean(user);
+    var canManage = canManageAccounts(user);
     fillSettingsForm();
     fillAccountForm();
-    var target = preferredTab === 'ai' || preferredTab === 'account'
+    syncSettingsAccess(user);
+    var target = preferredTab === 'ai' || preferredTab === 'account' || (preferredTab === 'users' && canManage)
       ? preferredTab
       : (signedIn ? 'account' : 'ai');
     setSettingsTab(target);
@@ -2245,22 +2366,68 @@
     ai.whenReady().then(fillSettingsForm);
   }
 
-  settingsTabs.forEach(function (tab, index) {
+  settingsTabs.forEach(function (tab) {
     tab.addEventListener('click', function () {
       setSettingsTab(tab.dataset.settingsTab);
     });
     tab.addEventListener('keydown', function (event) {
       if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].indexOf(event.key) === -1) return;
       event.preventDefault();
+      var tabs = settingsTabs.filter(function (item) {
+        return !item.hidden;
+      });
+      var index = tabs.indexOf(tab);
+      if (index < 0) return;
       var next = index;
-      if (event.key === 'ArrowRight') next = (index + 1) % settingsTabs.length;
-      else if (event.key === 'ArrowLeft') next = (index - 1 + settingsTabs.length) % settingsTabs.length;
+      if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
       else if (event.key === 'Home') next = 0;
-      else if (event.key === 'End') next = settingsTabs.length - 1;
-      setSettingsTab(settingsTabs[next].dataset.settingsTab);
-      settingsTabs[next].focus();
+      else if (event.key === 'End') next = tabs.length - 1;
+      setSettingsTab(tabs[next].dataset.settingsTab);
+      tabs[next].focus();
     });
   });
+
+  if (adminUsersBody) {
+    adminUsersBody.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-user-role]');
+      if (!button || adminUsersBusy) return;
+      var userId = button.getAttribute('data-user-id');
+      var nextRole = button.getAttribute('data-user-role');
+      if (!userId || (nextRole !== 'admin' && nextRole !== 'user')) return;
+      adminUsersBusy = true;
+      $$('button', adminUsersBody).forEach(function (btn) {
+        btn.disabled = true;
+      });
+      ADM.auth.setUserRole(userId, nextRole).then(function (updated) {
+        adminUsersBusy = false;
+        if (updated) {
+          adminUsers = adminUsers.map(function (item) {
+            return Number(item.id) === Number(updated.id) ? updated : item;
+          });
+        }
+        renderAdminUsers();
+        toast(
+          nextRole === 'admin' ? 'Account promoted to administrator.' : 'Account changed to a normal user.',
+          'success'
+        );
+      }).catch(function (err) {
+        adminUsersBusy = false;
+        renderAdminUsers();
+        if (err && err.code === 'owner_role_fixed') {
+          toast('The owner account\'s role cannot be changed.', 'error');
+        } else if (err && err.code === 'cannot_change_own_role') {
+          toast('You cannot change your own account role.', 'error');
+        } else if (err && err.code === 'forbidden') {
+          toast('Only administrators can manage accounts.', 'error');
+        } else if (err && err.code === 'invalid_session') {
+          toast('Your session expired — log in again to manage accounts.', 'error');
+        } else {
+          toast(err && err.message ? err.message : 'Could not update the account role. Try again.', 'error');
+        }
+      });
+    });
+  }
 
   if (accountResetButton) {
     accountResetButton.addEventListener('click', function () {

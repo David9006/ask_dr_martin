@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE COLLATE NOCASE,
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT NOT NULL,
+  -- Account role: 'owner' (the fixed owner account), 'admin' or 'user'.
+  role TEXT NOT NULL DEFAULT 'user',
   created_at TEXT NOT NULL
 );
 

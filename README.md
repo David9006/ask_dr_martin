@@ -79,6 +79,7 @@ npm start
 - 点 `Sign Up`：按 **Email → Username → Password → Repeat Password** 填写，再点一次 `Sign Up` 完成注册。用户名 3–20 位字母、数字、`.`、`_`、`-`，全站唯一（不区分大小写），会显示在 Q&A 的作者名和 Dr. Martin 的问候语里。
 - 点 `Login`：只用 **Email + Password**（密码至少 8 位）；用户名不能用来登录。
 - 登录后顶栏显示 `Hi, 用户名` 和 `Log out`；会话保存在浏览器 `localStorage`，30 天过期。
+- **账号角色**：每个账号有普通账号（`user`，默认）、管理员（`admin`）和 Owner（`owner`）三档。**注册只能创建普通账号**（请求里带任何角色都会被忽略）；管理员可以把其他账号设为管理员或改回普通账号，但不能修改自己的角色。Owner 账号固定为 `david90062010@163.com`，权限与管理员相同，但管理员无法改变 Owner 的权限，Owner 也不会被降级。顶栏用户名颜色：**普通账号为白色，管理员为金色，Owner 为紫色**。
 - **修改账户**：点顶栏 ⚙ 打开 **User settings** 的 **Account** 标签，可以修改用户名、邮箱和密码。修改用户名不需要密码；修改邮箱或设置新密码需要输入当前密码。修改密码后当前设备保持登录，其他设备的会话会失效。系统没有邮件服务，修改邮箱不会验证新地址，之后请用新邮箱登录。
 - 注册目前**不需要**邮箱验证码，也还没有找回密码流程。
 - 同一账号保存的回答会一直在 Q&A 里；换浏览器登录同一账号也能看到，自己的条目显示为 `You · 日期`。
@@ -89,10 +90,11 @@ npm start
 
 #### User settings
 
-点顶栏右侧的 ⚙ 打开 **User settings**，弹窗分两个标签：
+点顶栏右侧的 ⚙ 打开 **User settings**，弹窗默认有 **Account** 与 **AI & API key** 两个标签；管理员和 Owner 还会多一个 **Users** 标签：
 
 - **Account**（登录后可用）：修改用户名、邮箱和密码。修改用户名不需要当前密码；修改邮箱或设置新密码需要填写 `Current password`；新密码至少 8 位并重复输入。密码修改后其他设备会被登出，当前设备保持登录。未登录时该标签只显示登录提示。
 - **AI & API key**：配置回答新问题所用的 OpenAI 兼容服务。
+- **Users**（仅管理员和 Owner 可见）：列出所有账号（Owner 排在首位，自己的账号带 `(you)` 标记），可以把其他普通账号 `Make admin` 设为管理员，或把管理员 `Make user` 改回普通账号。Owner 账号只显示 `Owner` 标记、没有操作按钮，管理员无法改变它的权限。
 
 | 字段 | 说明 |
 | --- | --- |
@@ -188,6 +190,7 @@ You can browse every tab and read the archived answer without an account. Asking
 - `Sign Up` shows **Email → Username → Password → Repeat Password**; press `Sign Up` again to finish. Usernames are 3–20 characters of letters, digits, `.`, `_` or `-`, unique site-wide (case-insensitive), and appear as the Q&A author and in Dr. Martin's greeting.
 - `Login` takes **email + password only** (password at least 8 characters); usernames cannot be used to log in.
 - When signed in the header shows `Hi, username` and `Log out`; the session lives in browser `localStorage` and expires after 30 days.
+- **Account roles**: every account is a normal account (`user`, the default), an administrator (`admin`) or the Owner (`owner`). **Sign-up only creates normal accounts** (any role in the request is ignored); an administrator can make other accounts administrators or switch them back to normal accounts, but cannot change their own role. The Owner account is fixed to `david90062010@163.com` and has the same permissions as an administrator, except administrators cannot change the Owner's role and the Owner cannot be demoted. Username colours in the header: **white for normal accounts, gold for administrators and purple for the Owner**.
 - **Editing your account**: open ⚙ **User settings** → **Account** to change your username, email and password. Changing the username needs no password; changing the email or setting a new password requires your current password. A password change keeps this device signed in and signs out your other devices. There is no mail service, so changing your email does not verify ownership of the new address — use the new address to log in afterwards.
 - Sign-up currently needs **no email verification code**, and there is no password-reset flow yet.
 - Answers saved to an account stay in Q&A across browsers; your own entries are labelled `You · date`.
@@ -198,10 +201,11 @@ You can browse every tab and read the archived answer without an account. Asking
 
 #### User settings
 
-Click the ⚙ button in the header to open **User settings**; the modal has two tabs:
+Click the ⚙ button in the header to open **User settings**; the modal has two tabs by default (**Account** and **AI & API key**), plus a **Users** tab for administrators and the Owner:
 
 - **Account** (signed in only): change your username, email and password. Username changes need no password; email changes and new passwords require `Current password`; new passwords must be at least 8 characters and repeated. A password change signs out your other devices while keeping this session signed in. Signed-out visitors see a sign-in notice here.
 - **AI & API key**: configure the OpenAI-compatible service used to answer new questions.
+- **Users** (administrators and the Owner only): lists every account (the Owner first, your own row marked `(you)`). Use `Make admin` to promote another normal account or `Make user` to return an administrator to a normal account. The Owner row shows only an `Owner` badge with no action button, so administrators cannot change the Owner's role.
 
 | Field | Meaning |
 | --- | --- |

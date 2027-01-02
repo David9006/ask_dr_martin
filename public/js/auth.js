@@ -147,6 +147,21 @@
     });
   }
 
+  function listAdminUsers() {
+    return request('/api/admin/users').then(function (payload) {
+      return payload.users || [];
+    });
+  }
+
+  function setUserRole(id, role) {
+    return request('/api/admin/users/' + encodeURIComponent(id) + '/role', {
+      method: 'PUT',
+      body: { role: role }
+    }).then(function (payload) {
+      return payload.user || null;
+    });
+  }
+
   function listQuestions(options) {
     var opts = options || {};
     var query = '?limit=' + (opts.limit || 50) + '&offset=' + (opts.offset || 0);
@@ -420,6 +435,8 @@
     logout: logout,
     restore: restore,
     updateAccount: updateAccount,
+    listAdminUsers: listAdminUsers,
+    setUserRole: setUserRole,
     listQuestions: listQuestions,
     findQuestion: findQuestion,
     saveAnswer: saveAnswer,

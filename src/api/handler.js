@@ -8,6 +8,57 @@ const MAX_QUESTION = 500;
 const MAX_ANSWER = 8000;
 const MAX_REANSWERS = 5;
 
+// Account roles. Registration always creates a normal 'user'; only an admin
+// or the owner can change roles, and the owner account is fixed to this email.
+const OWNER_EMAIL = 'david90062010@163.com';
+const USER_ROLE_USER = 'user';
+const USER_ROLE_ADMIN = 'admin';
+const USER_ROLE_OWNER = 'owner';
+const USER_ROLE_COLUMN_SQL = "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'";
+let userSchemaReady = false;
+
+function normalizeUserRole(value) {
+  const role = String(value || '').trim().toLowerCase();
+  if (role === USER_ROLE_OWNER || role === USER_ROLE_ADMIN) return role;
+  return USER_ROLE_USER;
+}
+
+function isAdminRole(role) {
+  return role === USER_ROLE_ADMIN || role === USER_ROLE_OWNER;
+}
+
+// users.role was added after the first deployment, so add it lazily and assign
+// the fixed owner account when it exists. The owner stays the owner even if an
+// admin tries to change it (the admin endpoints refuse owner targets).
+async function ensureUserSchema(db) {
+  if (userSchemaReady) return;
+  try {
+    await db.prepare('SELECT role FROM users LIMIT 1').first();
+  } catch (err) {
+    if (!/no such column/i.test(String(err && err.message))) throw err;
+    try {
+      await db.prepare(USER_ROLE_COLUMN_SQL).run();
+    } catch (alterErr) {
+      if (!/duplicate column/i.test(String(alterErr && alterErr.message))) throw alterErr;
+    }
+  }
+  try {
+    await db
+      .prepare("UPDATE users SET role = 'user' WHERE role IS NULL OR trim(role) = '' OR role NOT IN ('owner', 'admin', 'user')")
+      .run();
+  } catch (err) {
+    /* ignore on older SQLite builds that dislike the NOT IN predicate */
+  }
+  const owner = await db.prepare("SELECT id FROM users WHERE role = 'owner' LIMIT 1").first();
+  if (!owner) {
+    await db
+      .prepare("UPDATE users SET role = 'owner' WHERE lower(email) = lower(?)")
+      .bind(OWNER_EMAIL)
+      .run();
+  }
+  userSchemaReady = true;
+}
+
 // answer_guidelines, reanswer_count and thread_id were added after the initial
 // deployment. Create/alter them on first use so code can ship before (or
 // without) a manual wrangler migration; schema.sql stays the source of truth
@@ -316,6 +367,8 @@ export async function handleApi(request, env, options = {}) {
       if (match) return await deleteAnswer(request, db, match[1]);
     }
     if (request.method === 'PUT') {
+      const userRoleMatch = /^\/admin\/users\/(\d+)\/role$/.exec(path);
+      if (userRoleMatch) return await updateUserRole(request, db, userRoleMatch[1]);
       const memberMatch = /^\/clubs\/([A-Za-z0-9_-]+)\/members\/(\d+)$/.exec(path);
       if (memberMatch) return await updateClubMemberRole(request, db, memberMatch[1], memberMatch[2]);
       const clubMatch = /^\/clubs\/([A-Za-z0-9_-]+)$/.exec(path);
@@ -347,6 +400,8 @@ export async function handleApi(request, env, options = {}) {
         return await me(request, db);
       case 'PUT /auth/account':
         return await updateAccount(request, db);
+      case 'GET /admin/users':
+        return await listAdminUsers(request, db);
       case 'GET /questions':
         return await listPublicQuestions(request, db);
       case 'GET /questions/lookup':
@@ -418,11 +473,13 @@ function publicUser(row) {
     id: Number(row.id),
     email: row.email,
     username: row.username,
+    role: normalizeUserRole(row.role),
     createdAt: row.created_at || row.createdAt
   };
 }
 
 async function register(request, db) {
+  await ensureUserSchema(db);
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
   const username = String(body.username || '').trim();
@@ -444,11 +501,19 @@ async function register(request, db) {
   const passwordHash = await hashPassword(body.password);
   const createdAt = new Date().toISOString();
 
+  // Self-registration always creates a normal account. The only exception is
+  // the fixed owner email when no owner account exists yet.
+  let role = USER_ROLE_USER;
+  if (email === OWNER_EMAIL) {
+    const owner = await db.prepare("SELECT id FROM users WHERE role = 'owner' LIMIT 1").first();
+    if (!owner) role = USER_ROLE_OWNER;
+  }
+
   let info;
   try {
     info = await db
-      .prepare('INSERT INTO users (email, username, password_hash, created_at) VALUES (?, ?, ?, ?)')
-      .bind(email, username, passwordHash, createdAt)
+      .prepare('INSERT INTO users (email, username, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(email, username, passwordHash, role, createdAt)
       .run();
   } catch (err) {
     // Someone else claimed the address or the name between the checks above.
@@ -458,11 +523,12 @@ async function register(request, db) {
     throw err;
   }
 
-  const user = { id: Number(info.meta.last_row_id), email, username, createdAt };
+  const user = { id: Number(info.meta.last_row_id), email, username, role, createdAt };
   return issueSession(db, user, 201);
 }
 
 async function login(request, db, ip) {
+  await ensureUserSchema(db);
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
   const password = typeof body.password === 'string' ? body.password : '';
@@ -477,7 +543,7 @@ async function login(request, db, ip) {
   }
 
   const row = await db
-    .prepare('SELECT id, email, username, password_hash, created_at FROM users WHERE email = ? LIMIT 1')
+    .prepare('SELECT id, email, username, password_hash, role, created_at FROM users WHERE email = ? LIMIT 1')
     .bind(email)
     .first();
 
@@ -505,10 +571,11 @@ async function currentUser(request, db) {
   const token = bearerToken(request);
   if (!token) return null;
 
+  await ensureUserSchema(db);
   const tokenHash = await sha256Hex(token);
   const row = await db
     .prepare(
-      `SELECT s.expires_at, u.id, u.email, u.username, u.created_at
+      `SELECT s.expires_at, u.id, u.email, u.username, u.role, u.created_at
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`
     )
@@ -534,7 +601,7 @@ async function logout(request, db) {
 async function me(request, db) {
   const user = await currentUser(request, db);
   if (!user) return fail(401, 'invalid_session', 'Please log in again.');
-  return json(200, { user: { id: user.id, email: user.email, username: user.username, createdAt: user.createdAt } });
+  return json(200, { user: publicUser(user) });
 }
 
 async function updateAccount(request, db) {
@@ -543,7 +610,7 @@ async function updateAccount(request, db) {
 
   const body = await readJson(request);
   const row = await db
-    .prepare('SELECT id, email, username, password_hash, created_at FROM users WHERE id = ?')
+    .prepare('SELECT id, email, username, password_hash, role, created_at FROM users WHERE id = ?')
     .bind(user.id)
     .first();
   if (!row) return fail(401, 'invalid_session', 'Please log in again.');
@@ -622,10 +689,93 @@ async function updateAccount(request, db) {
   }
 
   const updated = await db
-    .prepare('SELECT id, email, username, created_at FROM users WHERE id = ?')
+    .prepare('SELECT id, email, username, role, created_at FROM users WHERE id = ?')
     .bind(row.id)
     .first();
   return json(200, { user: publicUser(updated), passwordChanged });
+}
+
+async function listAdminUsers(request, db) {
+  await ensureUserSchema(db);
+  const user = await currentUser(request, db);
+  if (!user) return fail(401, 'invalid_session', 'Please log in again.');
+  if (!isAdminRole(user.role)) {
+    return fail(403, 'forbidden', 'Only administrators can manage user accounts.');
+  }
+
+  const url = new URL(request.url);
+  const query = String(url.searchParams.get('q') || '').trim().toLowerCase();
+  const baseSelect =
+    'SELECT id, email, username, role, created_at FROM users WHERE email != ?';
+  let rows;
+  if (query) {
+    const like = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
+    const result = await db
+      .prepare(
+        `${baseSelect} AND (lower(username) LIKE ? ESCAPE '\\' OR lower(email) LIKE ? ESCAPE '\\')
+         ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, lower(username), id
+         LIMIT 200`
+      )
+      .bind(OFFICIAL_EMAIL, like, like)
+      .all();
+    rows = result.results;
+  } else {
+    const result = await db
+      .prepare(
+        `${baseSelect}
+         ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, lower(username), id
+         LIMIT 500`
+      )
+      .bind(OFFICIAL_EMAIL)
+      .all();
+    rows = result.results;
+  }
+
+  const users = (rows || []).map((row) => publicUser(row));
+  return json(200, { users, total: users.length });
+}
+
+async function updateUserRole(request, db, id) {
+  await ensureUserSchema(db);
+  const actor = await currentUser(request, db);
+  if (!actor) return fail(401, 'invalid_session', 'Please log in again.');
+  if (!isAdminRole(actor.role)) {
+    return fail(403, 'forbidden', 'Only administrators can manage user accounts.');
+  }
+
+  const body = await readJson(request);
+  const nextRole = String(body.role || '').trim().toLowerCase();
+  if (nextRole !== USER_ROLE_ADMIN && nextRole !== USER_ROLE_USER) {
+    return fail(400, 'invalid_role', 'Role must be admin or user.');
+  }
+
+  const target = await db
+    .prepare('SELECT id, email, username, role, created_at FROM users WHERE id = ? AND email != ?')
+    .bind(id, OFFICIAL_EMAIL)
+    .first();
+  if (!target) return fail(404, 'user_not_found', 'That account does not exist.');
+
+  const currentRole = normalizeUserRole(target.role);
+  if (currentRole === USER_ROLE_OWNER || normalizeEmail(target.email) === OWNER_EMAIL) {
+    return fail(403, 'owner_role_fixed', "The owner account's role cannot be changed.");
+  }
+  if (Number(target.id) === Number(actor.id)) {
+    return fail(403, 'cannot_change_own_role', 'You cannot change your own account role.');
+  }
+
+  if (currentRole === nextRole) {
+    return json(200, { user: publicUser(target), updated: false });
+  }
+
+  await db
+    .prepare("UPDATE users SET role = ? WHERE id = ? AND role != 'owner'")
+    .bind(nextRole, target.id)
+    .run();
+  const updated = await db
+    .prepare('SELECT id, email, username, role, created_at FROM users WHERE id = ?')
+    .bind(target.id)
+    .first();
+  return json(200, { user: publicUser(updated), updated: true });
 }
 
 /* ---------------------------------------------------------------- answers */
