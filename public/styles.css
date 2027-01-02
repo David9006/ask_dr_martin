@@ -356,11 +356,11 @@ body.modal-open {
 }
 
 .role-name.role-admin {
-  color: #ffd700;
+  color: #8a6100;
 }
 
 .role-name.role-owner {
-  color: #d8b4fe;
+  color: #6b21a8;
 }
 
 @keyframes pulse-field {
